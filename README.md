@@ -1,0 +1,83 @@
+# PodMax
+
+A private podcast player for Android. No accounts, ads, analytics, AI features or transcripts. You subscribe, it downloads, you listen.
+
+## Features
+
+**Finding podcasts**
+- Search and top charts from Apple's public podcast directory (no account or key)
+- Add any RSS feed by link, or by tapping `itpc://`, `pcast://`, `podcast://` or `feed://` links on a website
+- Share a link to PodMax from your browser to open it as a podcast
+- Preview a show before following it
+- Import and export your subscriptions as OPML (to move from or to other apps)
+
+**Library**
+- Grid of the shows you follow, with new-episode badges, sorted by recently updated, name or date added
+- New tab across all your shows, filtered by All, Unplayed, In progress, Downloaded or Starred
+- Per-show episode list with filters, search within the show, and newest/oldest-first ordering
+- Show notes with working links; timestamps like `12:34` jump straight to that moment
+- Star episodes, mark played or unplayed, see listening history
+
+**Listening**
+- Background playback with notification, lock-screen and Bluetooth/headset controls
+- Skip back/forward with your own durations (headset next/previous buttons skip too)
+- Playback speed 0.5×–3×, either one default or a speed per podcast
+- Skip silence and volume boost
+- Sleep timer (5 min to 1.5 h, or end of episode) with a fade-out; it only counts while audio plays
+- Chapters, from Podcasting 2.0 chapter files and from chapters embedded in MP3s
+- Up Next queue with drag-to-reorder and swipe-to-remove; the next episode plays automatically
+- Per-podcast intro and outro skipping
+- Remembers your position in every episode
+- Android Auto
+
+**Downloads**
+- Download episodes for offline listening, with progress, cancel and resume
+- Optional automatic download of new episodes, per podcast
+- Wi-Fi only option, and automatic removal of finished episodes
+
+**Widgets**
+- **Player widget**, resizable:
+  - 1×1: artwork with play/pause
+  - one row: episode, skip back, play/pause, skip forward
+  - two rows: large artwork, progress bar and full controls
+- **Up Next widget**: your queue with artwork; tap any episode to play it
+- Both widgets can also be placed on the lock screen, on Android versions that support it
+- On every phone, the lock screen shows full media controls: artwork, seek bar, skip back, play/pause, skip forward and speed
+
+**Look**
+- Material You colours from your wallpaper, or PodMax's own orange theme
+- Light, dark or follow-system
+
+## Privacy
+
+- No accounts, analytics, crash reporting or advertising SDKs. Your library, history and stats stay on the phone and are excluded from cloud backups.
+- The app only connects to the feeds and audio hosts you choose, and to Apple's directory when you search or browse charts.
+- **Tracking redirects are skipped.** Many podcasts send every play and download through measurement services (Podtrac, Spotify, Chartable, Podscribe, OP3, Magellan and others) that record your IP address. PodMax removes those hops and fetches the audio file directly. If a podcast won't play, you can turn this off in Settings → Privacy.
+- Every connection is upgraded to HTTPS when the host supports it. Plain HTTP is used only for old hosts that can't do encryption.
+- Podcast hosts still see your IP address when you stream or download, as with any website. Ads read by the hosts or inserted into the audio by the podcast's host are part of the audio file and can't be removed.
+
+## Installing on your phone
+
+The ready-to-install file is `dist/PodMax-1.0.0.apk`.
+
+**With a USB cable:**
+1. On the phone, enable Developer options and USB debugging.
+2. Connect the phone and run `adb install dist/PodMax-1.0.0.apk`.
+
+**Without a cable:**
+1. Copy the APK to the phone.
+2. Open it and allow "Install unknown apps" for the file manager you're using.
+
+Updates install over the existing app as long as they're signed with the same key, which is `podmax-release.jks` plus `keystore.properties`. **Back both files up.** Without them, a new version can only be installed after uninstalling the old one, which erases your library.
+
+For Android Auto: an app installed outside the Play Store only shows up after you enable "Unknown sources" in Android Auto's developer settings (tap the version number in Android Auto's settings 10 times to unlock them).
+
+## Building
+
+Requirements: JDK 17+ (21 used), Android SDK with platform 36.
+
+```bash
+./gradlew :app:assembleRelease      # signed, shrunk APK → app/build/outputs/apk/release/
+./gradlew :app:assembleDebug        # debug build, installs alongside as "com.donnydon.podmax.debug"
+./gradlew :app:testDebugUnitTest    # feed parser, OPML and tracking-redirect tests
+```

@@ -1,0 +1,132 @@
+package com.donnydon.podmax.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class LibrarySort { RECENTLY_UPDATED, TITLE, DATE_ADDED }
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val skipBackSec: Int = 10,
+    val skipForwardSec: Int = 30,
+    val defaultSpeed: Float = 1f,
+    val skipSilence: Boolean = false,
+    val volumeBoost: Boolean = false,
+    val continuousPlayback: Boolean = true,
+    val autoDeletePlayed: Boolean = false,
+    val wifiOnlyDownloads: Boolean = true,
+    val refreshIntervalHours: Int = 6,
+    val notifyNewEpisodes: Boolean = true,
+    val librarySort: LibrarySort = LibrarySort.RECENTLY_UPDATED,
+    val lastEpisodeId: Long = -1,
+    val sleepMinutes: Int = 30,
+    val listenedMs: Long = 0,
+    val savedMs: Long = 0,
+    val askedNotificationPermission: Boolean = false,
+    val skipTrackingRedirects: Boolean = true,
+    val loaded: Boolean = false,
+)
+
+class SettingsRepository(private val context: Context, scope: CoroutineScope) {
+    private object Keys {
+        val theme = stringPreferencesKey("theme")
+        val dynamic = booleanPreferencesKey("dynamic_color")
+        val skipBack = intPreferencesKey("skip_back")
+        val skipForward = intPreferencesKey("skip_forward")
+        val speed = floatPreferencesKey("default_speed")
+        val skipSilence = booleanPreferencesKey("skip_silence")
+        val boost = booleanPreferencesKey("volume_boost")
+        val continuous = booleanPreferencesKey("continuous")
+        val autoDelete = booleanPreferencesKey("auto_delete")
+        val wifiOnly = booleanPreferencesKey("wifi_only")
+        val refreshHours = intPreferencesKey("refresh_hours")
+        val notifyNew = booleanPreferencesKey("notify_new")
+        val librarySort = stringPreferencesKey("library_sort")
+        val lastEpisode = longPreferencesKey("last_episode")
+        val sleepMinutes = intPreferencesKey("sleep_minutes")
+        val listened = longPreferencesKey("stat_listened")
+        val saved = longPreferencesKey("stat_saved")
+        val askedNotif = booleanPreferencesKey("asked_notif")
+        val skipTracking = booleanPreferencesKey("skip_tracking")
+    }
+
+    val settings: StateFlow<AppSettings> = context.dataStore.data
+        .map { p ->
+            AppSettings(
+                themeMode = p[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+                dynamicColor = p[Keys.dynamic] ?: true,
+                skipBackSec = p[Keys.skipBack] ?: 10,
+                skipForwardSec = p[Keys.skipForward] ?: 30,
+                defaultSpeed = p[Keys.speed] ?: 1f,
+                skipSilence = p[Keys.skipSilence] ?: false,
+                volumeBoost = p[Keys.boost] ?: false,
+                continuousPlayback = p[Keys.continuous] ?: true,
+                autoDeletePlayed = p[Keys.autoDelete] ?: false,
+                wifiOnlyDownloads = p[Keys.wifiOnly] ?: true,
+                refreshIntervalHours = p[Keys.refreshHours] ?: 6,
+                notifyNewEpisodes = p[Keys.notifyNew] ?: true,
+                librarySort = p[Keys.librarySort]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
+                    ?: LibrarySort.RECENTLY_UPDATED,
+                lastEpisodeId = p[Keys.lastEpisode] ?: -1,
+                sleepMinutes = p[Keys.sleepMinutes] ?: 30,
+                listenedMs = p[Keys.listened] ?: 0,
+                savedMs = p[Keys.saved] ?: 0,
+                askedNotificationPermission = p[Keys.askedNotif] ?: false,
+                skipTrackingRedirects = p[Keys.skipTracking] ?: true,
+                loaded = true,
+            )
+        }
+        .stateIn(scope, SharingStarted.Eagerly, AppSettings())
+
+    /** Settings once they have been read from disk (never the placeholder defaults). */
+    suspend fun current(): AppSettings = settings.first { it.loaded }
+
+    private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        context.dataStore.edit { block(it) }
+    }
+
+    suspend fun setThemeMode(v: ThemeMode) = edit { it[Keys.theme] = v.name }
+    suspend fun setDynamicColor(v: Boolean) = edit { it[Keys.dynamic] = v }
+    suspend fun setSkipBack(v: Int) = edit { it[Keys.skipBack] = v }
+    suspend fun setSkipForward(v: Int) = edit { it[Keys.skipForward] = v }
+    suspend fun setDefaultSpeed(v: Float) = edit { it[Keys.speed] = v }
+    suspend fun setSkipSilence(v: Boolean) = edit { it[Keys.skipSilence] = v }
+    suspend fun setVolumeBoost(v: Boolean) = edit { it[Keys.boost] = v }
+    suspend fun setContinuousPlayback(v: Boolean) = edit { it[Keys.continuous] = v }
+    suspend fun setAutoDeletePlayed(v: Boolean) = edit { it[Keys.autoDelete] = v }
+    suspend fun setWifiOnly(v: Boolean) = edit { it[Keys.wifiOnly] = v }
+    suspend fun setRefreshIntervalHours(v: Int) = edit { it[Keys.refreshHours] = v }
+    suspend fun setNotifyNewEpisodes(v: Boolean) = edit { it[Keys.notifyNew] = v }
+    suspend fun setLibrarySort(v: LibrarySort) = edit { it[Keys.librarySort] = v.name }
+    suspend fun setLastEpisodeId(v: Long) = edit { it[Keys.lastEpisode] = v }
+    suspend fun setSleepMinutes(v: Int) = edit { it[Keys.sleepMinutes] = v }
+    suspend fun setSkipTrackingRedirects(v: Boolean) = edit { it[Keys.skipTracking] = v }
+    suspend fun setAskedNotificationPermission() = edit { it[Keys.askedNotif] = true }
+    suspend fun addListeningStats(listenedMs: Long, savedMs: Long) = edit {
+        it[Keys.listened] = (it[Keys.listened] ?: 0) + listenedMs
+        it[Keys.saved] = (it[Keys.saved] ?: 0) + savedMs
+    }
+    suspend fun resetStats() = edit {
+        it[Keys.listened] = 0
+        it[Keys.saved] = 0
+    }
+}

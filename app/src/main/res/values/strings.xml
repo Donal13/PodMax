@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PodMax</string>
+
+    <string name="tab_library">Library</string>
+    <string name="tab_latest">New</string>
+    <string name="tab_queue">Up Next</string>
+    <string name="tab_downloads">Downloads</string>
+    <string name="tab_discover">Discover</string>
+
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="skip_back">Skip back</string>
+    <string name="skip_forward">Skip forward</string>
+    <string name="skip_back_seconds">Back %d seconds</string>
+    <string name="skip_forward_seconds">Forward %d seconds</string>
+    <string name="playback_speed">Playback speed</string>
+
+    <string name="downloading">Downloading episode</string>
+    <string name="download_failed">Download failed</string>
+    <string name="channel_new_episodes">New episodes</string>
+    <string name="channel_new_episodes_desc">When podcasts you follow publish new episodes</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="channel_downloads_desc">Progress of episode downloads</string>
+    <plurals name="new_episodes">
+        <item quantity="one">%d new episode</item>
+        <item quantity="other">%d new episodes</item>
+    </plurals>
+    <plurals name="episode_count">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+    <string name="and_more">+%d more</string>
+
+    <string name="widget_player_label">PodMax player</string>
+    <string name="widget_player_description">What\'s playing, with play/pause and skip controls. Resize for more.</string>
+    <string name="widget_queue_label">PodMax Up Next</string>
+    <string name="widget_queue_description">Your Up Next queue. Tap an episode to play it.</string>
+    <string name="widget_nothing_playing">Nothing playing</string>
+    <string name="widget_nothing_playing_hint">Open PodMax to pick an episode</string>
+    <string name="widget_up_next">Up next · %s</string>
+    <string name="queue_empty_widget">Your Up Next queue is empty</string>
+</resources>
