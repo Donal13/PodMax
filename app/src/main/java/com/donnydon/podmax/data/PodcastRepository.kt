@@ -196,7 +196,7 @@ class PodcastRepository(
                     audioUrl = e.audioUrl,
                     mimeType = e.mimeType,
                     fileSize = if (e.fileSize > 0) e.fileSize else old.fileSize,
-                    durationMs = if (old.durationMs > 0 && e.durationMs <= 0) old.durationMs else e.durationMs.takeIf { it > 0 } ?: old.durationMs,
+                    durationMs = refreshedDuration(old, e.durationMs),
                     pubDate = if (e.pubDate > 0) e.pubDate else old.pubDate,
                     imageUrl = e.imageUrl,
                     link = e.link,
@@ -356,4 +356,14 @@ class PodcastRepository(
             return s
         }
     }
+}
+
+/**
+ * The length to keep when a feed refresh brings [feedDurationMs] for a known episode. Hosts that
+ * insert ads serve audio longer than the feed claims, so once an episode has been started the length
+ * the player measured wins. Otherwise "time left" jumps, and a position near the end looks finished.
+ */
+internal fun refreshedDuration(old: EpisodeEntity, feedDurationMs: Long): Long {
+    val started = old.positionMs > 0 || old.lastPlayedAt > 0
+    return if (old.durationMs > 0 && (started || feedDurationMs <= 0)) old.durationMs else feedDurationMs.coerceAtLeast(0)
 }
