@@ -12,11 +12,12 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 - Share a link to PodMax from your browser to open it as a podcast
 - Preview a show before following it
 - Paid and members-only podcasts: paste the private RSS link from Patreon, Supercast, Supporting Cast and similar. PodMax marks these as private and never shares the link, renews audio links that expire, and tells you when a link stops working. You can swap in a new link without losing your place
-- Back up everything to one file you keep: podcasts, positions, stars, history, Up Next, settings and stats (not the downloaded audio). Restoring it on a new phone picks up where you left off, and on a phone in use it only adds, never removes
+- Back up everything to one file you keep: podcasts, positions, stars, bookmarks, folders, history, Up Next, settings and stats (not the downloaded audio). Restoring it on a new phone picks up where you left off, and on a phone in use it only adds, never removes
 - Import and export your subscriptions as OPML (to move from or to other apps), with or without your private links
 
 **Library**
 - Grid of the shows you follow, with new-episode badges, sorted by recently updated, name or date added
+- Folders to group your shows, if you want them; a show can be in several
 - New tab across all your shows, filtered by All, Unplayed, In progress, Downloaded or Starred
 - Per-show episode list with filters, search within the show, and newest/oldest-first ordering
 - Show notes with working links; timestamps like `12:34` jump straight to that moment
@@ -30,15 +31,17 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 - Sleep timer (5 min to 1.5 h, or end of episode) with a fade-out; it only counts while audio plays
 - Chapters, from Podcasting 2.0 chapter files and from chapters embedded in MP3s
 - Up Next queue with drag-to-reorder and swipe-to-remove; the next episode plays automatically
+- Optionally add a show's new episodes to Up Next by themselves, at the end or at the top. Off unless you turn it on for that show, and one button in Settings turns it off for all of them
+- Bookmark a moment with a note, then jump back to it from the player, the episode or the list of all bookmarks. The player's button can be hidden
 - Per-podcast intro and outro skipping
-- Remembers your position in every episode
+- Remembers your position in every episode, and goes back 5 to 30 seconds when you resume after 5 minutes or more (10 by default, or off)
 - Android Auto
 
 **Downloads**
 - Download episodes for offline listening, with progress, cancel and resume
 - Optional automatic download of new episodes, per podcast
 - Grouped by podcast with the space each one uses, or sorted by date or size; select several to remove at once
-- Limits for automatic downloads: keep the latest 1, 3, 5 or 10 per podcast, and an overall storage limit. Episodes you downloaded yourself, starred, started or added to Up Next are never removed to make room
+- Limits for automatic downloads: keep the latest 1, 3, 5 or 10 per podcast, and an overall storage limit. Episodes you downloaded, starred, started or added to Up Next yourself are never removed to make room
 - Wi-Fi only option, and automatic removal of finished episodes (starred ones stay)
 
 **Widgets**
@@ -86,5 +89,5 @@ Requirements: JDK 17+ (21 used), Android SDK with platform 36.
 ```bash
 ./gradlew :app:assembleRelease      # signed, shrunk APK → app/build/outputs/apk/release/
 ./gradlew :app:assembleDebug        # debug build, installs alongside as "com.donnydon.podmax.debug"
-./gradlew :app:testDebugUnitTest    # feed, directory, OPML, private feed, clean-up and backup tests
+./gradlew :app:testDebugUnitTest    # feed, directory, OPML, private feed, clean-up, backup and resume tests
 ```

@@ -168,6 +168,12 @@ fun EpisodeScreen(episodeId: Long) {
                 )
             }
 
+            val bookmarks = rememberBookmarks(e.id)
+            if (bookmarks.isNotEmpty()) {
+                SectionHeader("Bookmarks", inset = 0.dp)
+                BookmarkRows(i, bookmarks) { actions.play(e.id, it) }
+            }
+
             if (chapters.isNotEmpty()) {
                 SectionHeader("Chapters", inset = 0.dp)
                 val current = if (isCurrent) Chapters.indexAt(chapters, position) else -1

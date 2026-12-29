@@ -56,9 +56,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.donnydon.podmax.AppContainer
 import com.donnydon.podmax.ui.components.MiniPlayer
+import com.donnydon.podmax.ui.screens.BookmarksScreen
 import com.donnydon.podmax.ui.screens.DiscoverScreen
 import com.donnydon.podmax.ui.screens.DownloadsScreen
 import com.donnydon.podmax.ui.screens.EpisodeScreen
+import com.donnydon.podmax.ui.screens.FolderScreen
+import com.donnydon.podmax.ui.screens.FoldersScreen
 import com.donnydon.podmax.ui.screens.HistoryScreen
 import com.donnydon.podmax.ui.screens.LatestScreen
 import com.donnydon.podmax.ui.screens.LibraryScreen
@@ -157,6 +160,12 @@ fun PodMaxAppUi(container: AppContainer, intents: MutableStateFlow<Intent?>) {
                 composable(Routes.DOWNLOADS) { DownloadsScreen() }
                 composable(Routes.DISCOVER) { DiscoverScreen() }
                 composable(Routes.HISTORY) { HistoryScreen() }
+                composable(Routes.BOOKMARKS) { BookmarksScreen() }
+                composable(Routes.FOLDERS) { FoldersScreen() }
+                composable(
+                    Routes.FOLDER,
+                    arguments = listOf(navArgument("name") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                ) { FolderScreen(it.arguments?.getString("name")) }
                 composable(Routes.SETTINGS) { SettingsScreen() }
                 composable(
                     Routes.PODCAST,

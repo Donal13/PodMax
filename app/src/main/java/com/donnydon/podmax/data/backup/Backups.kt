@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.donnydon.podmax.data.PodcastRepository
 import com.donnydon.podmax.data.db.DownloadState
+import com.donnydon.podmax.data.db.FolderEntity
 import com.donnydon.podmax.data.db.PodDatabase
 import com.donnydon.podmax.data.db.PodcastEntity
+import com.donnydon.podmax.data.db.QueueEntity
 import com.donnydon.podmax.data.db.isPrivate
 import com.donnydon.podmax.data.settings.SettingsRepository
 import com.donnydon.podmax.download.Downloads
@@ -31,6 +33,8 @@ class Backups(
     private val podcastDao = db.podcastDao()
     private val episodeDao = db.episodeDao()
     private val queueDao = db.queueDao()
+    private val folderDao = db.folderDao()
+    private val bookmarkDao = db.bookmarkDao()
 
     private suspend fun podcasts() = podcastDao.toBackUp(settings.current().lastEpisodeId)
 
@@ -51,13 +55,23 @@ class Backups(
 
     private suspend fun write(writer: BackupFile.Writer, includePrivate: Boolean): BackupSummary {
         val current = settings.current().lastEpisodeId
-        val queue = queueDao.all().associate { it.episodeId to it.position }
+        val queue = queueDao.all().associateBy { it.episodeId }
         writer.settings(settings.export())
         for (podcast in podcasts()) {
             if (podcast.isPrivate && !includePrivate) continue
-            writer.podcast(podcast)
+            writer.podcast(BackupPodcast(podcast, folderDao.forPodcast(podcast.id)))
+            val bookmarks = bookmarkDao.forPodcast(podcast.id).groupBy { it.episodeId }
             for (e in episodeDao.toBackUp(podcast.id, current)) {
-                writer.episode(BackupEpisode(e, queue[e.id], e.id == current, e.downloadState == DownloadState.DONE))
+                writer.episode(
+                    BackupEpisode(
+                        e,
+                        queuePosition = queue[e.id]?.position,
+                        current = e.id == current,
+                        downloaded = e.downloadState == DownloadState.DONE,
+                        queuedAutomatically = queue[e.id]?.automatic == true,
+                        bookmarks = bookmarks[e.id].orEmpty(),
+                    )
+                )
             }
         }
         return writer.finish()
@@ -91,11 +105,11 @@ class Backups(
         var current: Long? = null
         try {
             db.withTransaction {
-                val queue = ArrayList<Pair<Int, Long>>()
+                val queue = ArrayList<QueueEntity>()
                 picked.inputStream().use { input ->
                     BackupFile.read(input, onSettings = { values = it }) { podcast, episodes ->
                         for ((backup, id, played, onPhone) in restore(podcast, episodes, withSettings)) {
-                            backup.queuePosition?.let { if (!played) queue += it to id }
+                            backup.queuePosition?.let { if (!played) queue += QueueEntity(id, it, backup.queuedAutomatically) }
                             if (backup.current) current = id
                             if (backup.downloaded && !onPhone) {
                                 missing += MissingDownload(id, backup.episode.autoDownloaded, backup.episode.fileSize)
@@ -103,8 +117,7 @@ class Backups(
                         }
                     }
                 }
-                val order = queueDao.all().map { it.episodeId } + queue.sortedBy { it.first }.map { it.second }
-                queueDao.replace(order.distinct())
+                queueDao.edit { onPhone -> (onPhone + queue.sortedBy { it.position }).distinctBy { it.episodeId } }
             }
         } finally {
             discard()
@@ -118,12 +131,16 @@ class Backups(
 
     private data class Restored(val backup: BackupEpisode, val id: Long, val played: Boolean, val downloadedOnPhone: Boolean)
 
-    private suspend fun restore(podcast: PodcastEntity, episodes: List<BackupEpisode>, withSettings: Boolean): List<Restored> {
+    private suspend fun restore(backedUp: BackupPodcast, episodes: List<BackupEpisode>, withSettings: Boolean): List<Restored> {
+        val podcast = backedUp.podcast
         val existing = podcastDao.getByFeedUrl(podcast.feedUrl) ?: renewed(podcast)
         val podcastId = if (existing == null) podcastDao.insert(podcast) else {
             podcastDao.update(mergePodcast(existing, podcast, withSettings))
             existing.id
         }
+        // "news" and "News" are one folder.
+        val folders = folderDao.names().associateBy { it.lowercase() }
+        folderDao.insertAll(backedUp.folders.map { FolderEntity(folders[it.lowercase()] ?: it, podcastId) })
         val onPhone = if (existing == null) emptyList() else episodeDao.allForPodcast(podcastId)
         val matches = matchEpisodes(
             onPhone, episodes.distinctBy { it.episode.guid }, otherAddress = existing != null && existing.feedUrl != podcast.feedUrl,
@@ -132,8 +149,13 @@ class Backups(
         val merged = known.map { (backup, phone) -> backup to mergeEpisode(phone!!, backup.episode) }
         episodeDao.updateAll(merged.map { it.second })
         val ids = episodeDao.insertAll(unknown.map { it.first.episode.copy(podcastId = podcastId, autoDownloaded = false) })
-        return merged.map { (backup, e) -> Restored(backup, e.id, e.played, e.downloadState != DownloadState.NONE) } +
+        val restored = merged.map { (backup, e) -> Restored(backup, e.id, e.played, e.downloadState != DownloadState.NONE) } +
             unknown.zip(ids).filter { it.second > 0 }.map { (match, id) -> Restored(match.first, id, match.first.episode.played, false) }
+        val bookmarks = bookmarkDao.forPodcast(podcastId).groupBy { it.episodeId }
+        bookmarkDao.insertAll(
+            restored.flatMap { r -> missingBookmarks(bookmarks[r.id].orEmpty(), r.backup.bookmarks).map { it.copy(id = 0, episodeId = r.id) } }
+        )
+        return restored
     }
 
     /** The same private podcast, if its personal link was renewed since the backup. */

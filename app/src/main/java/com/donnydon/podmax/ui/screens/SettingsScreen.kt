@@ -89,6 +89,13 @@ fun SettingsScreen() {
                 listOf(0.8f, 0.9f, 1.0f, 1.1f, 1.2f, 1.3f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f), s.defaultSpeed,
                 label = { Format.speed(it) },
             ) { scope.launch { repo.setDefaultSpeed(it) } }
+            ChoicePref(
+                "Rewind after a long pause",
+                if (s.rewindSec == 0) "Off" else "${s.rewindSec} seconds, when you resume after 5 minutes or more",
+                listOf(0, 5, 10, 15, 30),
+                s.rewindSec,
+                label = { if (it == 0) "Off" else "$it seconds" },
+            ) { scope.launch { repo.setRewindSec(it) } }
             SwitchPref("Skip silence", "Shortens pauses in speech", s.skipSilence) { scope.launch { repo.setSkipSilence(it) } }
             SwitchPref("Volume boost", "Makes quiet voices louder", s.volumeBoost) { scope.launch { repo.setVolumeBoost(it) } }
             SwitchPref(
@@ -96,6 +103,7 @@ fun SettingsScreen() {
                 "When an episode ends, play the next one in Up Next",
                 s.continuousPlayback,
             ) { scope.launch { repo.setContinuousPlayback(it) } }
+            SwitchPref("Bookmark button", "Show it in the player", s.bookmarkButton) { scope.launch { repo.setBookmarkButton(it) } }
 
             SectionHeader("New episodes")
             ChoicePref(
@@ -107,6 +115,16 @@ fun SettingsScreen() {
             ) { scope.launch { repo.setRefreshIntervalHours(it) } }
             SwitchPref("Notifications", "Tell me when podcasts I follow publish episodes", s.notifyNewEpisodes) {
                 scope.launch { repo.setNotifyNewEpisodes(it) }
+            }
+
+            ActionPref(
+                "Stop adding episodes to Up Next",
+                "You can have a podcast add its new episodes by itself, in that podcast's settings. This turns it off for all of them.",
+            ) {
+                c.scope.launch {
+                    c.db.podcastDao().clearAutoQueue()
+                    actions.message("New episodes are no longer added to Up Next")
+                }
             }
 
             SectionHeader("Downloads")
@@ -137,7 +155,7 @@ fun SettingsScreen() {
                 label = { storageLabel(it) },
             ) { c.scope.launch { repo.setStorageCapGb(it); c.downloads.enforceLimits() } }
             Text(
-                "These limits never remove episodes you downloaded yourself, starred, started or added to Up Next.",
+                "These limits never remove episodes you downloaded, starred, started or added to Up Next yourself.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -172,7 +190,7 @@ fun SettingsScreen() {
             SectionHeader("Backup")
             ActionPref(
                 "Back up",
-                "Save your podcasts, positions, stars, history, Up Next and settings to a file. Downloaded audio isn't included.",
+                "Save your podcasts, positions, stars, bookmarks, history, Up Next and settings to a file. Downloaded audio isn't included.",
                 backUp,
             )
             ActionPref("Restore a backup", "On a new phone, or to get back what's missing", restore)

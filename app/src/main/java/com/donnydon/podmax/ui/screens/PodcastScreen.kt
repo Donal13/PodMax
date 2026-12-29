@@ -59,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,6 +77,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.donnydon.podmax.AppContainer
 import com.donnydon.podmax.data.FeedProblem
 import com.donnydon.podmax.data.PodcastRepository
+import com.donnydon.podmax.data.db.AutoQueue
 import com.donnydon.podmax.data.db.PodcastEntity
 import com.donnydon.podmax.data.db.isPrivate
 import com.donnydon.podmax.data.feed.Recommendations
@@ -94,8 +96,8 @@ import com.donnydon.podmax.ui.components.EmptyState
 import com.donnydon.podmax.ui.components.EpisodeRow
 import com.donnydon.podmax.ui.components.PodcastArt
 import com.donnydon.podmax.ui.components.ScreenScaffold
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private enum class EpisodeFilter(val label: String) { ALL("All"), UNPLAYED("Unplayed"), DOWNLOADED("Downloaded") }
 
@@ -565,7 +567,16 @@ fun PodcastScreen(podcastId: Long) {
         AlertDialog(
             onDismissRequest = { confirmUnsubscribe = false },
             title = { Text("Unfollow ${p.title}?") },
-            text = { Text("Its downloaded episodes will be removed from this phone.") },
+            text = {
+                val bookmarks by produceState(0, p.id) { value = c.db.bookmarkDao().forPodcast(p.id).size }
+                Text(
+                    "Its downloaded episodes will be removed from this phone" + when (bookmarks) {
+                        0 -> "."
+                        1 -> ", and so will your bookmark in it."
+                        else -> ", and so will your $bookmarks bookmarks in it."
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmUnsubscribe = false
@@ -587,6 +598,9 @@ private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit, onChan
         c.scope.launch { c.repository.updatePodcast(update) }
     }
     var speed by remember(p.id) { mutableFloatStateOf(p.playbackSpeed ?: settings.defaultSpeed) }
+    val folders = rememberFolders()
+    var chooseFolders by rememberSaveable { mutableStateOf(false) }
+    if (chooseFolders && folders != null) PodcastFoldersDialog(p, folders) { chooseFolders = false }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
@@ -615,6 +629,13 @@ private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit, onChan
                     }
                 }
             }
+            ChoicePref(
+                "Add new episodes to Up Next",
+                autoQueueLabel(p.autoQueue),
+                listOf(AutoQueue.OFF, AutoQueue.AT_END, AutoQueue.AT_TOP),
+                p.autoQueue,
+                label = { autoQueueLabel(it) },
+            ) { save(p.copy(autoQueue = it)) }
             ListItem(
                 headlineContent = { Text("Notify about new episodes") },
                 trailingContent = { Switch(checked = p.notifyNewEpisodes, onCheckedChange = { save(p.copy(notifyNewEpisodes = it)) }) },
@@ -643,6 +664,13 @@ private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit, onChan
                     modifier = Modifier.padding(horizontal = 24.dp),
                 )
             }
+            if (folders != null) {
+                ListItem(
+                    headlineContent = { Text("Folders") },
+                    supportingContent = { Text(folders.filterValues { p.id in it }.keys.joinToString().ifEmpty { "None" }) },
+                    modifier = Modifier.clickable { chooseFolders = true },
+                )
+            }
             SecondsStepper("Skip intro", "Start new episodes this far in", p.skipIntroSec) { save(p.copy(skipIntroSec = it)) }
             SecondsStepper("Skip outro", "Finish episodes this long before the end", p.skipOutroSec) { save(p.copy(skipOutroSec = it)) }
             ListItem(
@@ -657,6 +685,12 @@ private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit, onChan
             )
         }
     }
+}
+
+private fun autoQueueLabel(choice: Int) = when (choice) {
+    AutoQueue.AT_END -> "At the end"
+    AutoQueue.AT_TOP -> "At the top, to play next"
+    else -> "Off"
 }
 
 @Composable

@@ -48,7 +48,15 @@ data class PodcastEntity(
     val keepDownloads: Int? = null,
     /** Podcasts this one recommends, as stored by Recommendations. */
     val recommendations: String? = null,
+    /** Whether new episodes go into Up Next by themselves, one of [AutoQueue]. */
+    @ColumnInfo(defaultValue = "0") val autoQueue: Int = AutoQueue.OFF,
 )
+
+object AutoQueue {
+    const val OFF = 0
+    const val AT_END = 1
+    const val AT_TOP = 2
+}
 
 object FeedError {
     const val NONE = 0
@@ -135,7 +143,54 @@ data class EpisodeEntity(
 )
 data class QueueEntity(
     @PrimaryKey val episodeId: Long,
-    val position: Int,
+    val position: Int = 0,
+    /** Added by PodMax for a podcast with [PodcastEntity.autoQueue], not by hand. */
+    @ColumnInfo(defaultValue = "0") val automatic: Boolean = false,
+)
+
+/** A podcast's place in a folder. It can be in several; a folder exists as long as something is in it. */
+@Entity(
+    tableName = "folders",
+    primaryKeys = ["name", "podcastId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = PodcastEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["podcastId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["podcastId"])],
+)
+data class FolderEntity(val name: String, val podcastId: Long)
+
+/** A moment in an episode the listener wants to find again. */
+@Entity(
+    tableName = "bookmarks",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["episodeId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["episodeId"])],
+)
+data class BookmarkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val episodeId: Long,
+    val positionMs: Long,
+    val note: String = "",
+    val createdAt: Long = 0,
+)
+
+/** A bookmark with what a list of all bookmarks shows. */
+data class BookmarkItem(
+    @Embedded val bookmark: BookmarkEntity,
+    val episodeTitle: String,
+    val podcastTitle: String,
+    val artwork: String?,
 )
 
 /** An episode joined with what the UI needs from its podcast. */
@@ -168,7 +223,7 @@ data class StoredDownload(
     val automatic: Boolean,
     /** The file is complete (otherwise it's waiting or in progress). */
     val done: Boolean,
-    /** Starred, started, playing or in Up Next: never removed automatically. */
+    /** Starred, started, playing or put in Up Next by hand: never removed automatically. */
     val protected: Boolean,
     /** The podcast's own limit; null means the default. */
     val keepDownloads: Int?,

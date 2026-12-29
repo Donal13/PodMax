@@ -11,6 +11,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation.NavController
 import com.donnydon.podmax.AppContainer
+import com.donnydon.podmax.data.db.BookmarkEntity
 import com.donnydon.podmax.data.db.EpisodeItem
 import com.donnydon.podmax.data.db.PodcastEntity
 import com.donnydon.podmax.data.db.isPrivate
@@ -36,11 +37,17 @@ object Routes {
     const val EPISODE = "episode/{id}"
     const val PLAYER = "player"
     const val HISTORY = "history"
+    const val BOOKMARKS = "bookmarks"
+    const val FOLDERS = "folders"
+    const val FOLDER = "folder?name={name}"
     const val SETTINGS = "settings"
 
     fun podcast(id: Long) = "podcast/$id"
     fun episode(id: Long) = "episode/$id"
     fun recommended(id: Long) = "recommended/$id"
+
+    /** Edits a folder, or makes a new one. */
+    fun folder(name: String?) = if (name == null) "folder" else "folder?name=" + Uri.encode(name)
 
     /** Opens any address that leads to a podcast. */
     fun preview(url: String) = "preview?url=" + Uri.encode(url)
@@ -67,10 +74,10 @@ class EpisodeActions(
         }
     }
 
-    private fun messageWithUndo(text: String, undo: () -> Unit) {
+    private fun messageWithUndo(text: String, duration: SnackbarDuration = SnackbarDuration.Short, undo: () -> Unit) {
         uiScope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            val r = snackbar.showSnackbar(text, actionLabel = "Undo", duration = SnackbarDuration.Short)
+            val r = snackbar.showSnackbar(text, actionLabel = "Undo", duration = duration)
             if (r == SnackbarResult.ActionPerformed) undo()
         }
     }
@@ -130,6 +137,33 @@ class EpisodeActions(
         appScope.launch { container.repository.setStarred(id, starred) }
         message(if (starred) "Starred" else "Removed star")
     }
+
+    fun addBookmark(episodeId: Long, positionMs: Long, note: String) {
+        val bookmark = BookmarkEntity(episodeId = episodeId, positionMs = positionMs, note = note.trim(), createdAt = System.currentTimeMillis())
+        appScope.launch { container.db.bookmarkDao().insertAll(listOf(bookmark)) }
+        message("Bookmark saved")
+    }
+
+    fun setBookmarkNote(id: Long, note: String) {
+        appScope.launch { container.db.bookmarkDao().setNote(id, note.trim()) }
+    }
+
+    fun deleteBookmark(bookmark: BookmarkEntity) {
+        appScope.launch { container.db.bookmarkDao().delete(bookmark.id) }
+        // Longer than usual: a note is the listener's own writing.
+        messageWithUndo("Bookmark deleted", SnackbarDuration.Long) {
+            appScope.launch {
+                // Its podcast may have been unfollowed since.
+                if (container.db.episodeDao().get(bookmark.episodeId) != null) container.db.bookmarkDao().insertAll(listOf(bookmark))
+            }
+        }
+    }
+
+    /** Shares a bookmark as text: the note, what it's from and when. */
+    fun share(bookmark: BookmarkEntity, episodeTitle: String, podcastTitle: String) = shareText(
+        listOfNotNull(bookmark.note.ifBlank { null }, "$episodeTitle — $podcastTitle, at ${Format.clock(bookmark.positionMs)}").joinToString("\n"),
+        null,
+    )
 
     fun share(item: EpisodeItem) {
         uiScope.launch {

@@ -3,6 +3,7 @@ package com.donnydon.podmax.playback
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
@@ -75,6 +76,8 @@ class PlaybackService : MediaLibraryService() {
     private var finishing = false
     /** The renewed link that was last tried, so one that fails as well isn't tried forever. */
     private var retriedUrl: String? = null
+    /** When playing last stopped, or 0 for an episode that hasn't played since it was loaded. */
+    private var pausedAt = 0L
     private var pendingListenedMs = 0L
     private var pendingSavedMs = 0L
 
@@ -132,7 +135,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onDestroy() {
-        savePosition()
+        // When paused it's saved already, and saving again would count as listening now.
+        if (exo.playWhenReady) savePosition()
         flushStats()
         container.sleepTimer.detach()
         container.nowPlaying.state.value = container.nowPlaying.state.value.copy(
@@ -237,6 +241,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) rewindAfterPause() else pausedAt = SystemClock.elapsedRealtime()
             savePosition()
             if (isPlaying) startTicker() else {
                 stopTicker()
@@ -290,6 +295,8 @@ class PlaybackService : MediaLibraryService() {
             reason: Int,
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                // A place chosen while paused is where the listener wants to start.
+                if (!exo.isPlaying) pausedAt = SystemClock.elapsedRealtime()
                 savePosition()
                 publish()
             }
@@ -340,6 +347,7 @@ class PlaybackService : MediaLibraryService() {
         if (id == currentEpisodeId) return
         currentEpisodeId = id
         currentPodcast = null
+        pausedAt = 0
         container.nowPlaying.state.value = container.nowPlaying.state.value.copy(
             episodeId = id,
             chapters = emptyList(),
@@ -431,6 +439,18 @@ class PlaybackService : MediaLibraryService() {
         tickerJob = null
     }
 
+    /** Goes back a little if the listener was away for a while (or on a long call). */
+    private fun rewindAfterPause() {
+        val since = pausedAt
+        pausedAt = 0
+        if (since == 0L || SystemClock.elapsedRealtime() - since < Resume.LONG_PAUSE_MS) return
+        val position = exo.currentPosition
+        val target = Resume.rewind(position, rewindMs(), (currentPodcast?.skipIntroSec ?: 0) * 1000L)
+        if (target < position) exo.seekTo(target)
+    }
+
+    private fun rewindMs() = container.settings.settings.value.rewindSec * 1000L
+
     private fun savePosition() {
         if (!::exo.isInitialized) return
         val id = currentEpisodeId
@@ -471,16 +491,16 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Where to start an episode: its saved position, or after the intro if it's fresh. */
+    /** Where to start an episode: around its saved position, or after the intro if it's fresh. */
     private suspend fun startPositionFor(episodeId: Long): Long {
         val e = container.db.episodeDao().get(episodeId) ?: return 0
-        var position = if (e.played) 0 else e.positionMs
-        if (e.durationMs > 0 && position > e.durationMs - 5_000) position = 0
-        if (position == 0L) {
-            val intro = container.db.podcastDao().get(e.podcastId)?.skipIntroSec ?: 0
-            position = intro * 1000L
-        }
-        return position
+        return Resume.start(
+            savedMs = if (e.played) 0 else e.positionMs,
+            durationMs = e.durationMs,
+            pausedForMs = System.currentTimeMillis() - e.lastPlayedAt,
+            rewindMs = rewindMs(),
+            introMs = (container.db.podcastDao().get(e.podcastId)?.skipIntroSec ?: 0) * 1000L,
+        )
     }
 
     private suspend fun resolve(episodeId: Long): MediaItem? {
@@ -580,7 +600,7 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            savePosition()
+            if (exo.playWhenReady) savePosition()
             return future {
                 val index = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, mediaItems.lastIndex)
                 val requested = mediaItems[index]

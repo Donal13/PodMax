@@ -1,8 +1,11 @@
 package com.donnydon.podmax.data.backup
 
+import com.donnydon.podmax.data.db.AutoQueue
+import com.donnydon.podmax.data.db.BookmarkEntity
 import com.donnydon.podmax.data.db.DownloadState
 import com.donnydon.podmax.data.db.EpisodeEntity
 import com.donnydon.podmax.data.db.PodcastEntity
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -16,6 +19,9 @@ data class BackupSummary(val createdAt: Long, val followed: Int, val episodes: I
 
 class BackupException(message: String) : Exception(message)
 
+/** A podcast in a backup, with the names of the folders it's in. */
+class BackupPodcast(val podcast: PodcastEntity, val folders: List<String> = emptyList())
+
 /** An episode in a backup. Its ids mean nothing on another phone and are 0. */
 class BackupEpisode(
     val episode: EpisodeEntity,
@@ -25,6 +31,10 @@ class BackupEpisode(
     val current: Boolean = false,
     /** Was downloaded. The audio itself isn't in the backup. */
     val downloaded: Boolean = false,
+    /** In Up Next because its podcast adds new episodes by itself. */
+    val queuedAutomatically: Boolean = false,
+    /** Their ids are 0. */
+    val bookmarks: List<BookmarkEntity> = emptyList(),
 )
 
 /**
@@ -59,10 +69,10 @@ internal object BackupFile {
             line(JSONObject().put(TYPE, SETTINGS).put("values", o))
         }
 
-        fun podcast(p: PodcastEntity) {
+        fun podcast(p: BackupPodcast) {
             line(json(p).put(TYPE, PODCAST))
             podcasts++
-            if (p.subscribed) followed++
+            if (p.podcast.subscribed) followed++
         }
 
         fun episode(e: BackupEpisode) {
@@ -91,7 +101,7 @@ internal object BackupFile {
     suspend fun read(
         input: InputStream,
         onSettings: suspend (Map<String, Any>) -> Unit = {},
-        onPodcast: suspend (PodcastEntity, List<BackupEpisode>) -> Unit = { _, _ -> },
+        onPodcast: suspend (BackupPodcast, List<BackupEpisode>) -> Unit = { _, _ -> },
     ): BackupSummary {
         val unzipped = try {
             GZIPInputStream(input)
@@ -110,7 +120,7 @@ internal object BackupFile {
                 var podcasts = 0
                 var followed = 0
                 var episodes = 0
-                var podcast: PodcastEntity? = null
+                var podcast: BackupPodcast? = null
                 var its = ArrayList<BackupEpisode>()
                 suspend fun handOver() {
                     podcast?.let { onPodcast(it, its) }
@@ -124,7 +134,7 @@ internal object BackupFile {
                         SETTINGS -> onSettings(o.getJSONObject("values").let { v -> v.keys().asSequence().associateWith { v.get(it) } })
                         PODCAST -> {
                             handOver()
-                            podcast = podcast(o).also { if (it.subscribed) followed++ }
+                            podcast = podcast(o).also { if (it.podcast.subscribed) followed++ }
                             podcasts++
                         }
                         EPISODE -> {
@@ -155,7 +165,8 @@ internal object BackupFile {
 
     // ---- Podcasts and episodes ---------------------------------------------------------------
 
-    private fun json(p: PodcastEntity) = JSONObject().apply {
+    private fun json(b: BackupPodcast) = JSONObject().apply {
+        val p = b.podcast
         put("feedUrl", p.feedUrl)
         put("title", p.title)
         text("author", p.author)
@@ -176,9 +187,13 @@ internal object BackupFile {
         text("password", p.password)
         p.keepDownloads?.let { put("keepDownloads", it) }
         text("recommendations", p.recommendations)
+        number("autoQueue", p.autoQueue.toLong())
+        if (b.folders.isNotEmpty()) put("folders", JSONArray(b.folders))
     }
 
-    private fun podcast(o: JSONObject) = PodcastEntity(
+    private fun podcast(o: JSONObject) = BackupPodcast(podcastEntity(o), o.optJSONArray("folders").orEmpty { getString(it) })
+
+    private fun podcastEntity(o: JSONObject) = PodcastEntity(
         feedUrl = o.getString("feedUrl"),
         title = o.getString("title"),
         author = o.text("author").orEmpty(),
@@ -199,6 +214,7 @@ internal object BackupFile {
         password = o.text("password"),
         keepDownloads = if (o.has("keepDownloads")) o.getInt("keepDownloads").coerceAtLeast(0) else null,
         recommendations = o.text("recommendations"),
+        autoQueue = o.optInt("autoQueue").takeIf { it in AutoQueue.OFF..AutoQueue.AT_TOP } ?: AutoQueue.OFF,
     )
 
     private fun json(b: BackupEpisode) = JSONObject().apply {
@@ -226,6 +242,16 @@ internal object BackupFile {
         flag("downloaded", b.downloaded)
         flag("autoDownloaded", b.downloaded && e.autoDownloaded)
         b.queuePosition?.let { put("queue", it) }
+        flag("queuedAutomatically", b.queuedAutomatically)
+        if (b.bookmarks.isNotEmpty()) {
+            put("bookmarks", JSONArray(b.bookmarks.map { m ->
+                JSONObject().apply {
+                    put("positionMs", m.positionMs)
+                    text("note", m.note)
+                    number("createdAt", m.createdAt)
+                }
+            }))
+        }
         flag("current", b.current)
     }
 
@@ -258,7 +284,20 @@ internal object BackupFile {
         queuePosition = if (o.has("queue")) o.getInt("queue") else null,
         current = o.optBoolean("current"),
         downloaded = o.optBoolean("downloaded"),
+        queuedAutomatically = o.optBoolean("queuedAutomatically"),
+        bookmarks = o.optJSONArray("bookmarks").orEmpty { i ->
+            val m = getJSONObject(i)
+            BookmarkEntity(
+                episodeId = 0,
+                positionMs = m.getLong("positionMs").coerceAtLeast(0),
+                note = m.text("note").orEmpty(),
+                createdAt = m.optLong("createdAt"),
+            )
+        },
     )
+
+    private fun <T> JSONArray?.orEmpty(item: JSONArray.(Int) -> T): List<T> =
+        if (this == null) emptyList() else List(length()) { item(it) }
 
     private fun JSONObject.text(name: String, value: String?) {
         if (!value.isNullOrEmpty()) put(name, value)

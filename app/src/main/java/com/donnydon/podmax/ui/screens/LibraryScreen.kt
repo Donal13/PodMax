@@ -1,10 +1,12 @@
 package com.donnydon.podmax.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,13 +15,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
@@ -33,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
 import com.donnydon.podmax.AppContainer
 import com.donnydon.podmax.data.db.PodcastWithCounts
 import com.donnydon.podmax.data.feedProblem
@@ -66,7 +75,6 @@ import com.donnydon.podmax.ui.components.EmptyState
 import com.donnydon.podmax.ui.components.PodcastArt
 import com.donnydon.podmax.ui.components.ScreenScaffold
 import com.donnydon.podmax.ui.navigateToTab
-import androidx.navigation.NavHostController
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,9 +92,12 @@ fun LibraryScreen() {
     var addDialog by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
+    val folders = rememberFolders().orEmpty()
+    var chosenFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    val folder = chosenFolder?.takeIf { it in folders }
 
-    val sorted = remember(subs, settings.librarySort) {
-        val list = subs.orEmpty()
+    val sorted = remember(subs, settings.librarySort, folders, folder) {
+        val list = subs.orEmpty().filter { folder == null || it.podcast.id in folders.getValue(folder) }
         when (settings.librarySort) {
             LibrarySort.RECENTLY_UPDATED -> list.sortedByDescending { it.podcast.latestEpisodeAt }
             LibrarySort.TITLE -> list.sortedBy { it.podcast.title.lowercase().removePrefix("the ") }
@@ -130,6 +141,16 @@ fun LibraryScreen() {
                         onClick = { overflow = false; addDialog = true },
                     )
                     DropdownMenuItem(
+                        text = { Text("Folders") },
+                        leadingIcon = { Icon(Icons.Filled.Folder, null) },
+                        onClick = { overflow = false; nav.navigate(Routes.FOLDERS) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Bookmarks") },
+                        leadingIcon = { Icon(Icons.Filled.Bookmark, null) },
+                        onClick = { overflow = false; nav.navigate(Routes.BOOKMARKS) },
+                    )
+                    DropdownMenuItem(
                         text = { Text("Listening history") },
                         leadingIcon = { Icon(Icons.Filled.History, null) },
                         onClick = { overflow = false; nav.navigate(Routes.HISTORY) },
@@ -168,6 +189,17 @@ fun LibraryScreen() {
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (folders.isNotEmpty()) item(key = "folders", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(selected = folder == null, onClick = { chosenFolder = null }, label = { Text("All") })
+                            folders.keys.forEach { name ->
+                                FilterChip(selected = folder == name, onClick = { chosenFolder = name }, label = { Text(name) })
+                            }
+                        }
+                    }
                     items(sorted, key = { it.podcast.id }) { p ->
                         PodcastTile(p) { nav.navigate(Routes.podcast(p.podcast.id)) }
                     }

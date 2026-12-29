@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -60,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -93,11 +96,10 @@ import com.donnydon.podmax.ui.components.PodcastArt
 import com.donnydon.podmax.ui.components.skipBackIcon
 import com.donnydon.podmax.ui.components.skipForwardIcon
 import com.donnydon.podmax.ui.navigateToTab
-import androidx.navigation.NavHostController
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,6 +119,8 @@ fun PlayerScreen() {
     var showSpeed by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
+    var bookmarkAt by rememberSaveable { mutableStateOf<Long?>(null) }
+    var bookmarkIn by rememberSaveable { mutableStateOf(0L) }
     var menu by remember { mutableStateOf(false) }
 
     val surface = MaterialTheme.colorScheme.surface
@@ -335,6 +339,9 @@ fun PlayerScreen() {
                             SleepState.Off -> Unit
                         }
                     }
+                    if (settings.bookmarkButton) {
+                        IconButton(onClick = { bookmarkIn = e.id; bookmarkAt = position }) { Icon(Icons.Filled.BookmarkAdd, "Bookmark") }
+                    }
                     IconButton(onClick = { showChapters = true }, enabled = chapters.isNotEmpty()) {
                         Icon(Icons.Filled.FormatListBulleted, "Chapters")
                     }
@@ -349,6 +356,7 @@ fun PlayerScreen() {
         }
 
         if (showSpeed) SpeedSheet(i, speed, onDismiss = { showSpeed = false })
+        bookmarkAt?.let { at -> BookmarkSheet(bookmarkIn, at, onSeek = { c.player.play(bookmarkIn, it) }, onDismiss = { bookmarkAt = null }) }
         if (showSleep) SleepSheet(sleep, onDismiss = { showSleep = false })
         if (showChapters && chapters.isNotEmpty()) {
             ModalBottomSheet(onDismissRequest = { showChapters = false }) {

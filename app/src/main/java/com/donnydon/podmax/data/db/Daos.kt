@@ -35,7 +35,7 @@ interface PodcastDao {
         SELECT * FROM podcasts WHERE subscribed = 1 OR id IN (
             SELECT podcastId FROM episodes
             WHERE positionMs > 0 OR played = 1 OR lastPlayedAt > 0 OR starred = 1 OR downloadState = 3
-               OR id IN (SELECT episodeId FROM queue) OR id = :currentEpisodeId
+               OR id IN (SELECT episodeId FROM queue) OR id IN (SELECT episodeId FROM bookmarks) OR id = :currentEpisodeId
         )
         ORDER BY title COLLATE NOCASE
         """
@@ -59,6 +59,9 @@ interface PodcastDao {
 
     @Update
     suspend fun update(podcast: PodcastEntity)
+
+    @Query("UPDATE podcasts SET autoQueue = 0")
+    suspend fun clearAutoQueue()
 
     @Query("UPDATE podcasts SET lastRefreshAt = :now, feedErrorCode = 0, feedErrorSince = 0 WHERE id = :id")
     suspend fun setRefreshed(id: Long, now: Long)
@@ -85,7 +88,7 @@ interface PodcastDao {
         DELETE FROM podcasts WHERE subscribed = 0 AND id NOT IN (
             SELECT podcastId FROM episodes
             WHERE positionMs > 0 OR played = 1 OR starred = 1 OR downloadState != 0
-               OR id IN (SELECT episodeId FROM queue) OR id = :keepEpisodeId
+               OR id IN (SELECT episodeId FROM queue) OR id IN (SELECT episodeId FROM bookmarks) OR id = :keepEpisodeId
         )
         """
     )
@@ -162,7 +165,7 @@ interface EpisodeDao {
         """
         SELECT * FROM episodes WHERE podcastId = :podcastId AND (
             positionMs > 0 OR played = 1 OR lastPlayedAt > 0 OR starred = 1 OR isNew = 1 OR downloadState = 3
-            OR id IN (SELECT episodeId FROM queue) OR id = :currentEpisodeId
+            OR id IN (SELECT episodeId FROM queue) OR id IN (SELECT episodeId FROM bookmarks) OR id = :currentEpisodeId
         )
         ORDER BY pubDate DESC
         """
@@ -184,7 +187,7 @@ interface EpisodeDao {
         SELECT e.id, e.podcastId, e.pubDate, e.played, e.downloadedBytes AS bytes,
             e.autoDownloaded AS automatic, e.downloadState = 3 AS done,
             (e.starred = 1 OR (e.played = 0 AND e.positionMs > 0) OR e.id = :currentEpisodeId
-                OR EXISTS(SELECT 1 FROM queue q WHERE q.episodeId = e.id)) AS protected,
+                OR EXISTS(SELECT 1 FROM queue q WHERE q.episodeId = e.id AND q.automatic = 0)) AS protected,
             p.keepDownloads AS keepDownloads
         FROM episodes e JOIN podcasts p ON p.id = e.podcastId
         WHERE e.downloadState IN (1, 2, 3)
@@ -269,9 +272,6 @@ interface QueueDao {
     @Query("SELECT episodeId FROM queue ORDER BY position LIMIT 1")
     suspend fun first(): Long?
 
-    @Query("SELECT COALESCE(MAX(position), -1) FROM queue")
-    suspend fun maxPosition(): Int
-
     @Query("SELECT COUNT(*) FROM queue")
     fun observeCount(): Flow<Int>
 
@@ -284,10 +284,75 @@ interface QueueDao {
     @Query("DELETE FROM queue")
     suspend fun clear()
 
-    /** Rewrites the whole queue in the given order. */
+    /** Rewrites the queue in one go, so changes made at the same time don't undo each other. */
     @Transaction
-    suspend fun replace(order: List<Long>) {
+    suspend fun edit(change: (List<QueueEntity>) -> List<QueueEntity>) {
+        val changed = change(all())
         clear()
-        upsert(order.mapIndexed { i, id -> QueueEntity(id, i) })
+        upsert(changed.mapIndexed { i, e -> e.copy(position = i) })
     }
+}
+
+@Dao
+interface FolderDao {
+    @Query(
+        "SELECT f.* FROM folders f JOIN podcasts p ON p.id = f.podcastId WHERE p.subscribed = 1 " +
+            "ORDER BY f.name COLLATE NOCASE, p.title COLLATE NOCASE"
+    )
+    fun observeAll(): Flow<List<FolderEntity>>
+
+    @Query("SELECT DISTINCT name FROM folders")
+    suspend fun names(): List<String>
+
+    @Query("SELECT name FROM folders WHERE podcastId = :podcastId ORDER BY name COLLATE NOCASE")
+    suspend fun forPodcast(podcastId: Long): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(entries: List<FolderEntity>)
+
+    @Query("DELETE FROM folders WHERE name = :name")
+    suspend fun delete(name: String)
+
+    @Query("DELETE FROM folders WHERE podcastId = :podcastId")
+    suspend fun removePodcast(podcastId: Long)
+
+    /** Saves a folder, which was called [oldName] before or is new. */
+    @Transaction
+    suspend fun save(oldName: String?, name: String, podcastIds: Collection<Long>) {
+        oldName?.let { delete(it) }
+        insertAll(podcastIds.map { FolderEntity(name, it) })
+    }
+
+    @Transaction
+    suspend fun setForPodcast(podcastId: Long, names: Collection<String>) {
+        removePodcast(podcastId)
+        insertAll(names.map { FolderEntity(it, podcastId) })
+    }
+}
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks WHERE episodeId = :episodeId ORDER BY positionMs")
+    fun observeForEpisode(episodeId: Long): Flow<List<BookmarkEntity>>
+
+    @Query(
+        """
+        SELECT b.*, e.title AS episodeTitle, p.title AS podcastTitle, COALESCE(e.imageUrl, p.artworkUrl) AS artwork
+        FROM bookmarks b JOIN episodes e ON e.id = b.episodeId JOIN podcasts p ON p.id = e.podcastId
+        ORDER BY b.createdAt DESC
+        """
+    )
+    fun observeAll(): Flow<List<BookmarkItem>>
+
+    @Query("SELECT b.* FROM bookmarks b JOIN episodes e ON e.id = b.episodeId WHERE e.podcastId = :podcastId ORDER BY b.positionMs")
+    suspend fun forPodcast(podcastId: Long): List<BookmarkEntity>
+
+    @Insert
+    suspend fun insertAll(bookmarks: List<BookmarkEntity>)
+
+    @Query("UPDATE bookmarks SET note = :note WHERE id = :id")
+    suspend fun setNote(id: Long, note: String)
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun delete(id: Long)
 }

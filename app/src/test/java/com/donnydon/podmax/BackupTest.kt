@@ -3,10 +3,14 @@ package com.donnydon.podmax
 import com.donnydon.podmax.data.backup.BackupEpisode
 import com.donnydon.podmax.data.backup.BackupException
 import com.donnydon.podmax.data.backup.BackupFile
+import com.donnydon.podmax.data.backup.BackupPodcast
 import com.donnydon.podmax.data.backup.BackupSummary
 import com.donnydon.podmax.data.backup.matchEpisodes
 import com.donnydon.podmax.data.backup.mergeEpisode
 import com.donnydon.podmax.data.backup.mergePodcast
+import com.donnydon.podmax.data.backup.missingBookmarks
+import com.donnydon.podmax.data.db.AutoQueue
+import com.donnydon.podmax.data.db.BookmarkEntity
 import com.donnydon.podmax.data.db.EpisodeEntity
 import com.donnydon.podmax.data.db.PodcastEntity
 import kotlinx.coroutines.runBlocking
@@ -25,7 +29,7 @@ class BackupTest {
         feedUrl = "https://www.patreon.com/rss/show?auth=a&b=\"c\"", title = "Zoë's \"Show\"\n☠️", author = "A", description = "<p>D\r\n</p>",
         artworkUrl = "https://a.com/1.jpg", link = "https://a.com", subscribed = true, subscribedAt = 5, latestEpisodeAt = 9,
         playbackSpeed = 1.2f, skipIntroSec = 10, skipOutroSec = 20, autoDownload = true, notifyNewEpisodes = false,
-        newestFirst = false, privateFeed = false, username = "me", password = "p\\w", keepDownloads = 0, recommendations = "[]",
+        newestFirst = false, privateFeed = false, username = "me", password = "p\\w", keepDownloads = 0, recommendations = "[]", autoQueue = AutoQueue.AT_TOP,
     )
     private val bare = PodcastEntity(feedUrl = "https://b.com/rss", title = "Bare")
     private val heard = EpisodeEntity(
@@ -34,16 +38,20 @@ class BackupTest {
         season = 0, episodeNumber = 3, episodeType = "full", played = true, positionMs = 1234, lastPlayedAt = 1_700_000_100_000,
         isNew = true, starred = true, addedAt = 7, autoDownloaded = true,
     )
+    private val bookmarks = listOf(
+        BookmarkEntity(episodeId = 0, positionMs = 61_000, note = "That \"idea\"\nagain", createdAt = 1_700_000_050_000),
+        BookmarkEntity(episodeId = 0, positionMs = 0, note = "", createdAt = 1_700_000_060_000),
+    )
     private val plain = EpisodeEntity(podcastId = 0, guid = "g2", title = "Two", audioUrl = "https://a.com/2.mp3")
 
     private fun backup(): ByteArray {
         val out = ByteArrayOutputStream()
         BackupFile.Writer(out, createdAt = 42).use {
             it.settings(mapOf("dynamic_color" to false, "skip_back" to 15, "default_speed" to 1.2f, "theme" to "DARK", "stat_listened" to 5_000_000_000))
-            it.podcast(full)
-            it.episode(BackupEpisode(heard, queuePosition = 0, current = true, downloaded = true))
+            it.podcast(BackupPodcast(full, listOf("News", "Zoë's")))
+            it.episode(BackupEpisode(heard, queuePosition = 0, current = true, downloaded = true, queuedAutomatically = true, bookmarks = bookmarks))
             it.episode(BackupEpisode(plain))
-            it.podcast(bare)
+            it.podcast(BackupPodcast(bare))
             assertEquals(BackupSummary(42, followed = 1, episodes = 2), it.finish())
         }
         return out.toByteArray()
@@ -61,18 +69,21 @@ class BackupTest {
 
     @Test
     fun bringsEverythingBack() = runBlocking {
-        val podcasts = ArrayList<Pair<PodcastEntity, List<BackupEpisode>>>()
+        val podcasts = ArrayList<Pair<BackupPodcast, List<BackupEpisode>>>()
         var settings = emptyMap<String, Any>()
         val summary = BackupFile.read(backup().inputStream(), { settings = it }) { p, e -> podcasts += p to e }
         assertEquals(BackupSummary(42, followed = 1, episodes = 2), summary)
-        assertEquals(listOf(full, bare), podcasts.map { it.first })
+        assertEquals(listOf(full, bare), podcasts.map { it.first.podcast })
+        assertEquals(listOf(listOf("News", "Zoë's"), emptyList()), podcasts.map { it.first.folders })
         val (one, two) = podcasts[0].second
         assertEquals(heard, one.episode)
         assertEquals(0, one.queuePosition)
-        assertTrue(one.current && one.downloaded)
+        assertTrue(one.current && one.downloaded && one.queuedAutomatically)
+        assertEquals(bookmarks, one.bookmarks)
         assertEquals(plain, two.episode)
         assertNull(two.queuePosition)
-        assertFalse(two.current || two.downloaded)
+        assertFalse(two.current || two.downloaded || two.queuedAutomatically)
+        assertTrue(two.bookmarks.isEmpty())
         assertTrue(podcasts[1].second.isEmpty())
         assertEquals(false, settings["dynamic_color"])
         assertEquals(15, (settings["skip_back"] as Number).toInt())
@@ -106,9 +117,20 @@ class BackupTest {
     @Test
     fun skipsWhatItDoesNotKnow() = runBlocking {
         val lines = text(backup()).trim().lines().toMutableList()
-        lines.add(2, "{\"type\":\"bookmark\",\"at\":5}")
+        lines.add(2, "{\"type\":\"something\",\"at\":5}")
         lines[1] = lines[1].replaceFirst("{", "{\"later\":[1,2],")
         assertEquals(2, BackupFile.read(zip(lines.joinToString("\n")).inputStream()).episodes)
+    }
+
+    @Test
+    fun readsBackupsFromBeforeFolders() = runBlocking {
+        val old = text(backup()).replace(Regex(",\"(autoQueue|queuedAutomatically)\":(\\d|true)|,\"(folders|bookmarks)\":\\[.*?]"), "")
+        assertFalse(listOf("autoQueue", "queuedAutomatically", "folders", "bookmarks").any { it in old })
+        val podcasts = ArrayList<Pair<BackupPodcast, List<BackupEpisode>>>()
+        BackupFile.read(zip(old).inputStream()) { p, e -> podcasts += p to e }
+        assertEquals(full.copy(autoQueue = AutoQueue.OFF), podcasts[0].first.podcast)
+        assertTrue(podcasts[0].first.folders.isEmpty())
+        assertTrue(podcasts[0].second[0].bookmarks.isEmpty())
     }
 
     // ---- Merging -----------------------------------------------------------------------------
@@ -148,6 +170,8 @@ class BackupTest {
         assertEquals("me", kept.username)
         val taken = mergePodcast(phone, full, withSettings = true)
         assertEquals(1.2f, taken.playbackSpeed)
+        assertEquals(AutoQueue.OFF, kept.autoQueue)
+        assertEquals(AutoQueue.AT_TOP, taken.autoQueue)
         assertEquals(3, taken.id)
         assertEquals(1, taken.subscribedAt)
         assertEquals("e", taken.etag)
@@ -155,6 +179,15 @@ class BackupTest {
         assertTrue(looked.subscribed && looked.autoDownload)
         assertTrue(mergePodcast(phone, bare, withSettings = true).subscribed)
         assertEquals("mine", mergePodcast(phone.copy(username = "mine", password = "x"), full, true).username)
+    }
+
+    @Test
+    fun addsOnlyMissingBookmarks() {
+        // The note was changed on the phone since the backup.
+        val phone = listOf(bookmarks[0].copy(id = 4, episodeId = 7, note = "Changed"))
+        assertEquals(listOf(bookmarks[1]), missingBookmarks(phone, bookmarks))
+        assertEquals(bookmarks, missingBookmarks(emptyList(), bookmarks + bookmarks))
+        assertTrue(missingBookmarks(phone, emptyList()).isEmpty())
     }
 
     @Test

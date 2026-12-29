@@ -43,6 +43,10 @@ data class AppSettings(
     val downloadSort: DownloadSort = DownloadSort.BY_PODCAST,
     /** Country for charts and search, as a two-letter code. Null follows the phone's region. */
     val directoryCountry: String? = null,
+    /** Seconds to go back when resuming after a long pause. 0 turns it off. */
+    val rewindSec: Int = 10,
+    /** Show the bookmark button in the player. */
+    val bookmarkButton: Boolean = true,
     val refreshIntervalHours: Int = 6,
     val notifyNewEpisodes: Boolean = true,
     val librarySort: LibrarySort = LibrarySort.RECENTLY_UPDATED,
@@ -73,6 +77,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val storageCap = intPreferencesKey("storage_cap_gb")
         val downloadSort = stringPreferencesKey("download_sort")
         val directoryCountry = stringPreferencesKey("directory_country")
+        val rewind = intPreferencesKey("rewind_sec")
+        val bookmarkButton = booleanPreferencesKey("bookmark_button")
         val refreshHours = intPreferencesKey("refresh_hours")
         val notifyNew = booleanPreferencesKey("notify_new")
         val librarySort = stringPreferencesKey("library_sort")
@@ -85,8 +91,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
 
         // What goes into a backup, by type. Not the last episode (its id only means something on
         // this phone; Backups handles it) and not whether this phone asked for permission.
-        val switches = listOf(dynamic, skipSilence, boost, continuous, autoDelete, wifiOnly, notifyNew, skipTracking)
-        val numbers = listOf(skipBack, skipForward, keepDownloads, storageCap, refreshHours, sleepMinutes)
+        val switches = listOf(dynamic, skipSilence, boost, continuous, autoDelete, wifiOnly, notifyNew, skipTracking, bookmarkButton)
+        val numbers = listOf(skipBack, skipForward, keepDownloads, storageCap, refreshHours, sleepMinutes, rewind)
         val choices = listOf(theme, downloadSort, librarySort, directoryCountry)
         val stats = listOf(listened, saved)
     }
@@ -109,6 +115,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
                 downloadSort = p[Keys.downloadSort]?.let { runCatching { DownloadSort.valueOf(it) }.getOrNull() }
                     ?: DownloadSort.BY_PODCAST,
                 directoryCountry = p[Keys.directoryCountry],
+                rewindSec = p[Keys.rewind] ?: 10,
+                bookmarkButton = p[Keys.bookmarkButton] ?: true,
                 refreshIntervalHours = p[Keys.refreshHours] ?: 6,
                 notifyNewEpisodes = p[Keys.notifyNew] ?: true,
                 librarySort = p[Keys.librarySort]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
@@ -166,6 +174,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setDirectoryCountry(v: String?) = edit {
         if (v == null) it.remove(Keys.directoryCountry) else it[Keys.directoryCountry] = v
     }
+    suspend fun setRewindSec(v: Int) = edit { it[Keys.rewind] = v }
+    suspend fun setBookmarkButton(v: Boolean) = edit { it[Keys.bookmarkButton] = v }
     suspend fun setDownloadSort(v: DownloadSort) = edit { it[Keys.downloadSort] = v.name }
     suspend fun setRefreshIntervalHours(v: Int) = edit { it[Keys.refreshHours] = v }
     suspend fun setNotifyNewEpisodes(v: Boolean) = edit { it[Keys.notifyNew] = v }

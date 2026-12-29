@@ -92,7 +92,8 @@ class PlayerConnection(private val context: Context, private val scope: Coroutin
             return@withController
         }
         val item = MediaItem.Builder().setMediaId(MediaIds.episode(episodeId)).build()
-        if (startAtMs != null) c.setMediaItem(item, startAtMs) else c.setMediaItem(item)
+        // The service takes a start at 0 for "where I was".
+        if (startAtMs != null) c.setMediaItem(item, startAtMs.coerceAtLeast(1)) else c.setMediaItem(item)
         c.prepare()
         c.play()
     }

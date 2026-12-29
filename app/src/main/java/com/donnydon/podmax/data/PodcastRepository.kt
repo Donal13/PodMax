@@ -3,7 +3,9 @@ package com.donnydon.podmax.data
 import android.content.Context
 import android.os.SystemClock
 import androidx.room.withTransaction
+import com.donnydon.podmax.data.db.AutoQueue
 import com.donnydon.podmax.data.db.EpisodeEntity
+import com.donnydon.podmax.data.db.QueueEntity
 import com.donnydon.podmax.data.db.PodDatabase
 import com.donnydon.podmax.data.db.FeedError
 import com.donnydon.podmax.data.db.PodcastEntity
@@ -227,6 +229,7 @@ class PodcastRepository(
         if (current != null && current.podcastId == podcastId) {
             // Keep the row (and the playing episode) but drop it from the library.
             podcastDao.get(podcastId)?.let { podcastDao.update(it.copy(subscribed = false)) }
+            db.folderDao().removePodcast(podcastId)
         } else {
             podcastDao.delete(podcastId)
         }
@@ -260,7 +263,11 @@ class PodcastRepository(
         }
         val new = store(podcast.id, podcast.feedUrl, result as FetchResult.Fetched, markNew).second
         // Here rather than in refreshAll: an episode is only new to the refresh that finds it.
-        if (new.isNotEmpty() && podcast.subscribed && podcast.autoDownload) downloads.enqueueNew(podcast, new)
+        if (new.isEmpty()) return new
+        // Read again: the listener may have turned these off during the fetch.
+        val current = podcastDao.get(podcast.id)?.takeIf { it.subscribed } ?: return new
+        if (current.autoDownload) downloads.enqueueNew(current, new)
+        if (current.autoQueue != AutoQueue.OFF) queueNew(new, atTop = current.autoQueue == AutoQueue.AT_TOP)
         return new
     }
 
@@ -474,16 +481,23 @@ class PodcastRepository(
 
     // ---- Queue -------------------------------------------------------------------------------
 
-    suspend fun addToQueueEnd(episodeId: Long) {
-        val order = queueDao.all().map { it.episodeId }.filter { it != episodeId } + episodeId
-        queueDao.replace(order)
+    private suspend fun editQueue(change: (List<QueueEntity>) -> List<QueueEntity>) {
+        queueDao.edit(change)
         WidgetUpdater.updateQueue(context)
     }
 
-    suspend fun addToQueueNext(episodeId: Long) {
-        val order = listOf(episodeId) + queueDao.all().map { it.episodeId }.filter { it != episodeId }
-        queueDao.replace(order)
-        WidgetUpdater.updateQueue(context)
+    suspend fun addToQueueEnd(episodeId: Long) =
+        editQueue { queue -> queue.filter { it.episodeId != episodeId } + QueueEntity(episodeId) }
+
+    suspend fun addToQueueNext(episodeId: Long) =
+        editQueue { queue -> listOf(QueueEntity(episodeId)) + queue.filter { it.episodeId != episodeId } }
+
+    /** Adds what a feed just published, oldest first so a series plays in order. */
+    private suspend fun queueNew(episodes: List<EpisodeEntity>, atTop: Boolean) {
+        // A feed that moved can present its whole archive as new; don't bury Up Next under it.
+        val new = episodes.sortedByDescending { it.pubDate }.take(MAX_AUTO_QUEUED).reversed()
+            .map { QueueEntity(it.id, automatic = true) }
+        editQueue { queue -> if (atTop) new + queue else queue + new }
     }
 
     suspend fun removeFromQueue(episodeId: Long) {
@@ -491,9 +505,10 @@ class PodcastRepository(
         WidgetUpdater.updateQueue(context)
     }
 
-    suspend fun reorderQueue(order: List<Long>) {
-        queueDao.replace(order)
-        WidgetUpdater.updateQueue(context)
+    suspend fun reorderQueue(order: List<Long>) = editQueue { queue ->
+        val entries = queue.associateBy { it.episodeId }
+        // Episodes that were added while the listener was dragging stay, at the end.
+        order.map { entries[it] ?: QueueEntity(it) } + queue.filter { it.episodeId !in order }
     }
 
     suspend fun clearQueue() {
@@ -539,6 +554,7 @@ class PodcastRepository(
 
     companion object {
         private const val FRESH_LINK_INTERVAL_MS = 60_000L
+        private const val MAX_AUTO_QUEUED = 10
         private const val MAX_PAGE_BYTES = 3L * 1024 * 1024
 
         /** Turns podcast-app links (itpc://, pcast://, feed://, podcast://) into a fetchable URL. */

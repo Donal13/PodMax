@@ -1,6 +1,7 @@
 package com.donnydon.podmax.data.backup
 
 import com.donnydon.podmax.data.KnownEpisodes
+import com.donnydon.podmax.data.db.BookmarkEntity
 import com.donnydon.podmax.data.db.EpisodeEntity
 import com.donnydon.podmax.data.db.PodcastEntity
 import com.donnydon.podmax.data.feed.ParsedEpisode
@@ -46,8 +47,15 @@ internal fun mergePodcast(phone: PodcastEntity, backup: PodcastEntity, withSetti
         notifyNewEpisodes = backup.notifyNewEpisodes,
         newestFirst = backup.newestFirst,
         keepDownloads = backup.keepDownloads,
+        autoQueue = backup.autoQueue,
         privateFeed = backup.privateFeed ?: phone.privateFeed,
     )
+}
+
+/** Bookmarks from a backup that the phone doesn't have. One whose note was changed since is the same one. */
+internal fun missingBookmarks(phone: List<BookmarkEntity>, backup: List<BookmarkEntity>): List<BookmarkEntity> {
+    val known = phone.mapTo(HashSet()) { it.positionMs to it.createdAt }
+    return backup.filter { known.add(it.positionMs to it.createdAt) }
 }
 
 /**
