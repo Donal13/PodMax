@@ -1,15 +1,23 @@
 package com.donnydon.podmax.data
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.room.withTransaction
 import com.donnydon.podmax.data.db.EpisodeEntity
 import com.donnydon.podmax.data.db.PodDatabase
+import com.donnydon.podmax.data.db.FeedError
 import com.donnydon.podmax.data.db.PodcastEntity
+import com.donnydon.podmax.data.db.isPrivate
+import com.donnydon.podmax.data.db.login
 import com.donnydon.podmax.data.feed.FeedParseException
 import com.donnydon.podmax.data.feed.FeedParser
 import com.donnydon.podmax.data.feed.Opml
 import com.donnydon.podmax.data.feed.ParsedFeed
+import com.donnydon.podmax.data.net.FeedLogin
+import com.donnydon.podmax.data.net.HostLogin
 import com.donnydon.podmax.data.net.Http
+import com.donnydon.podmax.data.net.HttpStatusException
+import com.donnydon.podmax.data.net.PrivateFeeds
 import com.donnydon.podmax.data.settings.SettingsRepository
 import com.donnydon.podmax.download.Downloads
 import com.donnydon.podmax.work.Notifications
@@ -27,6 +35,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -41,6 +50,8 @@ class PodcastRepository(
     private val episodeDao = db.episodeDao()
     private val queueDao = db.queueDao()
     private val refreshMutex = Mutex()
+    private val freshLinkMutex = Mutex()
+    private val freshLinksAt = HashMap<Long, Long>()
 
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
@@ -52,34 +63,78 @@ class PodcastRepository(
         data class Fetched(val feed: ParsedFeed, val etag: String?, val lastModified: String?) : FetchResult
     }
 
-    private suspend fun fetch(url: String, etag: String?, lastModified: String?): FetchResult =
-        withContext(Dispatchers.IO) {
-            val request = Request.Builder().url(url).apply {
-                etag?.let { header("If-None-Match", it) }
-                lastModified?.let { header("If-Modified-Since", it) }
-            }.build()
-            Http.client.newCall(request).execute().use { response ->
-                if (response.code == 304) return@withContext FetchResult.NotModified
-                if (!response.isSuccessful) throw IOException("The feed returned HTTP ${response.code}")
-                val feed = response.body!!.byteStream().use { FeedParser().parse(it) }
-                FetchResult.Fetched(feed, response.header("ETag"), response.header("Last-Modified"))
+    private suspend fun fetch(
+        url: String,
+        login: FeedLogin?,
+        etag: String? = null,
+        lastModified: String? = null,
+    ): FetchResult = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url).apply {
+            etag?.let { header("If-None-Match", it) }
+            lastModified?.let { header("If-Modified-Since", it) }
+            login?.let { tag(HostLogin::class.java, HostLogin.forFeed(url, it)) }
+        }.build()
+        Http.client.newCall(request).execute().use { response ->
+            if (response.code == 304) return@withContext FetchResult.NotModified
+            if (!response.isSuccessful) {
+                throw HttpStatusException(response.code, "The feed returned HTTP ${response.code}")
             }
+            val feed = try {
+                response.body!!.byteStream().use { FeedParser().parse(it) }
+            } catch (e: XmlPullParserException) {
+                throw FeedParseException("This doesn't look like a podcast feed")
+            }
+            FetchResult.Fetched(feed, response.header("ETag"), response.header("Last-Modified"))
         }
+    }
+
+    /** Fetches a whole feed, even if the host says it hasn't changed. */
+    private suspend fun fetchAll(url: String, login: FeedLogin?): FetchResult.Fetched =
+        fetch(url, login) as? FetchResult.Fetched ?: throw FeedParseException("The feed could not be read")
 
     /**
      * Fetches a feed and stores it. A feed not in the database yet is stored as an unsubscribed
-     * preview. Returns the podcast id.
+     * preview. The login may also be part of the address (https://user:password@host/feed).
+     * Returns the podcast id.
      */
-    suspend fun loadFeed(feedUrl: String): Long {
-        val url = normalizeFeedUrl(feedUrl)
+    suspend fun loadFeed(feedUrl: String, login: FeedLogin? = null): Long {
+        val (url, embedded) = FeedLogin.split(normalizeFeedUrl(feedUrl))
+        val newLogin = login ?: embedded
         val existing = podcastDao.getByFeedUrl(url)
         if (existing != null) {
-            runCatching { refreshPodcast(existing, markNew = existing.subscribed) }
+            if (newLogin != null && newLogin != existing.login) {
+                store(existing.id, url, fetchAll(url, newLogin), existing.subscribed, FeedLink(url, newLogin))
+            } else {
+                runCatching { refreshPodcast(existing, markNew = existing.subscribed) }
+            }
             return existing.id
         }
-        val result = fetch(url, null, null) as? FetchResult.Fetched
-            ?: throw FeedParseException("The feed could not be read")
-        return store(null, url, result, markNew = false).first
+        return store(null, url, fetchAll(url, newLogin), markNew = false, FeedLink(url, newLogin)).first
+    }
+
+    /**
+     * Points a podcast at a new address or login, keeping its episodes, positions and downloads.
+     * Nothing changes unless the new address works and belongs to the same podcast.
+     */
+    suspend fun changeFeedLink(podcastId: Long, feedUrl: String, login: FeedLogin?) {
+        val podcast = podcastDao.get(podcastId) ?: return
+        val (url, embedded) = FeedLogin.split(normalizeFeedUrl(feedUrl))
+        val link = FeedLink(url, login ?: embedded)
+        val other = podcastDao.getByFeedUrl(url)?.takeIf { it.id != podcastId }
+        if (other?.subscribed == true) throw FeedParseException("You already follow a podcast with that link")
+        val result = fetchAll(url, link.login)
+        val known = episodeDao.allForPodcast(podcastId)
+        if (!isSamePodcast(podcast.title, known, result.feed)) {
+            throw FeedParseException("That link is for a different podcast: ${result.feed.title}")
+        }
+        if (other != null) {
+            // The listener looked at the new link first; that preview makes way for the real thing.
+            unsubscribe(other.id)
+            if (podcastDao.get(other.id) != null) {
+                throw FeedParseException("An episode from that link is in the player. Play something else, then try again.")
+            }
+        }
+        store(podcastId, url, result, markNew = false, link)
     }
 
     suspend fun subscribe(podcastId: Long) {
@@ -111,26 +166,73 @@ class PodcastRepository(
 
     suspend fun updatePodcast(podcast: PodcastEntity) = podcastDao.update(podcast)
 
-    /** Refreshes one podcast; returns the episodes that are new since the last refresh. */
-    suspend fun refreshPodcast(podcast: PodcastEntity, markNew: Boolean = true): List<EpisodeEntity> {
-        val result = fetch(podcast.feedUrl, podcast.etag, podcast.lastModified)
+    /** Refreshes one podcast and auto-downloads what's new, if enabled. Returns the new episodes. */
+    suspend fun refreshPodcast(podcast: PodcastEntity, markNew: Boolean = true): List<EpisodeEntity> =
+        refresh(podcast, markNew, podcast.etag, podcast.lastModified)
+
+    private suspend fun refresh(
+        podcast: PodcastEntity,
+        markNew: Boolean,
+        etag: String?,
+        lastModified: String?,
+    ): List<EpisodeEntity> {
+        val result = try {
+            fetch(podcast.feedUrl, podcast.login, etag, lastModified)
+        } catch (e: HttpStatusException) {
+            podcastDao.setFeedError(podcast.id, e.code, System.currentTimeMillis())
+            throw e
+        } catch (e: FeedParseException) {
+            podcastDao.setFeedError(podcast.id, FeedError.UNREADABLE, System.currentTimeMillis())
+            throw e
+        }
         if (result is FetchResult.NotModified) {
-            podcastDao.update(podcast.copy(lastRefreshAt = System.currentTimeMillis()))
+            podcastDao.setRefreshed(podcast.id, System.currentTimeMillis())
             return emptyList()
         }
-        return store(podcast, podcast.feedUrl, result as FetchResult.Fetched, markNew).second
+        val new = store(podcast.id, podcast.feedUrl, result as FetchResult.Fetched, markNew).second
+        // Here rather than in refreshAll: an episode is only new to the refresh that finds it.
+        if (new.isNotEmpty() && podcast.subscribed && podcast.autoDownload) downloads.enqueueNew(podcast, new)
+        return new
     }
 
+    /**
+     * The current audio address of an episode whose [failedUrl] was refused, or null if the feed
+     * has nothing newer. Asks each feed at most once a minute, however many episodes fail.
+     */
+    suspend fun freshAudioUrl(episodeId: Long, failedUrl: String): String? = freshLinkMutex.withLock {
+        val episode = episodeDao.get(episodeId) ?: return@withLock null
+        if (episode.audioUrl != failedUrl) return@withLock episode.audioUrl
+        val podcast = podcastDao.get(episode.podcastId) ?: return@withLock null
+        val now = SystemClock.elapsedRealtime()
+        if (now - (freshLinksAt[podcast.id] ?: -FRESH_LINK_INTERVAL_MS) < FRESH_LINK_INTERVAL_MS) return@withLock null
+        freshLinksAt[podcast.id] = now
+        // Without an etag: "not modified" would leave us with the expired links.
+        runCatching { refresh(podcast, markNew = podcast.subscribed, etag = null, lastModified = null) }
+        episodeDao.get(episodeId)?.audioUrl?.takeIf { it != failedUrl }
+    }
+
+    /** An address chosen by the listener, as opposed to one the feed announces. */
+    private class FeedLink(val url: String, val login: FeedLogin?)
+
     private suspend fun store(
-        existing: PodcastEntity?,
+        existingId: Long?,
         url: String,
         result: FetchResult.Fetched,
         markNew: Boolean,
+        link: FeedLink? = null,
     ): Pair<Long, List<EpisodeEntity>> = db.withTransaction {
+        // Read again: settings may have changed, or the podcast been unfollowed, during the fetch.
+        val existing = existingId?.let {
+            podcastDao.get(it)?.takeIf { p -> link != null || p.feedUrl == url }
+                ?: return@withTransaction it to emptyList()
+        }
         val feed = result.feed
         val now = System.currentTimeMillis()
         val latest = feed.episodes.maxOfOrNull { it.pubDate } ?: 0L
+        val private = existing?.isPrivate == true || link?.login != null || feed.unlisted || PrivateFeeds.looksPrivate(url)
         val newUrl = feed.newFeedUrl?.takeIf { it.startsWith("http") && it != url }
+            // A private feed must not be swapped for the show's public one.
+            ?.takeIf { !private || PrivateFeeds.looksPrivate(it) }
             ?.takeIf { podcastDao.getByFeedUrl(it) == null }
         val podcastId = if (existing == null) {
             podcastDao.insert(
@@ -145,12 +247,15 @@ class PodcastRepository(
                     latestEpisodeAt = latest,
                     etag = result.etag,
                     lastModified = result.lastModified,
+                    privateFeed = true.takeIf { feed.unlisted },
+                    username = link?.login?.username,
+                    password = link?.login?.password,
                 )
             )
         } else {
             podcastDao.update(
                 existing.copy(
-                    feedUrl = newUrl ?: existing.feedUrl,
+                    feedUrl = newUrl ?: url,
                     title = feed.title,
                     author = feed.author,
                     description = feed.description,
@@ -160,15 +265,22 @@ class PodcastRepository(
                     latestEpisodeAt = maxOf(latest, existing.latestEpisodeAt),
                     etag = if (newUrl != null) null else result.etag,
                     lastModified = if (newUrl != null) null else result.lastModified,
+                    privateFeed = existing.privateFeed ?: true.takeIf { feed.unlisted },
+                    username = if (link != null) link.login?.username else existing.username,
+                    password = if (link != null) link.login?.password else existing.password,
+                    feedErrorCode = FeedError.NONE,
+                    feedErrorSince = 0,
                 )
             )
             existing.id
         }
-        val known = episodeDao.allForPodcast(podcastId).associateBy { it.guid }
+        val known = KnownEpisodes(
+            episodeDao.allForPodcast(podcastId), feed.episodes, matchTitles = existing != null && link != null,
+        )
         val toInsert = ArrayList<EpisodeEntity>()
         val toUpdate = ArrayList<EpisodeEntity>()
         for (e in feed.episodes) {
-            val old = known[e.guid]
+            val old = known.find(e)
             if (old == null) {
                 toInsert += EpisodeEntity(
                     podcastId = podcastId,
@@ -191,6 +303,7 @@ class PodcastRepository(
                 )
             } else {
                 val updated = old.copy(
+                    guid = known.guidFor(e, old),
                     title = e.title,
                     description = e.description,
                     audioUrl = e.audioUrl,
@@ -215,8 +328,8 @@ class PodcastRepository(
     }
 
     /**
-     * Refreshes every subscription. New episodes are auto-downloaded where enabled and announced
-     * in a notification when [notify] is set. Returns the number of new episodes.
+     * Refreshes every subscription. New episodes are announced in a notification when [notify] is
+     * set. Returns the number of new episodes.
      */
     suspend fun refreshAll(notify: Boolean): Int {
         if (!refreshMutex.tryLock()) {
@@ -232,16 +345,22 @@ class PodcastRepository(
                 podcasts.map { p ->
                     async {
                         gate.withPermit {
-                            p to runCatching { refreshPodcast(p, markNew = true) }.getOrDefault(emptyList())
+                            p to runCatching { refreshPodcast(p, markNew = true) }
                         }
                     }
                 }.awaitAll()
             }
-            val s = settings.current()
-            val fresh = results.filter { it.second.isNotEmpty() }
-            for ((podcast, episodes) in fresh) {
-                if (podcast.autoDownload) episodes.forEach { downloads.enqueue(it.id) }
+            // A host that can't be reached is only worth noting when the phone is clearly online.
+            if (results.any { it.second.isSuccess }) {
+                for ((podcast, result) in results) {
+                    val e = result.exceptionOrNull()
+                    if (e is IOException && e !is HttpStatusException) {
+                        podcastDao.setFeedError(podcast.id, FeedError.UNREACHABLE, System.currentTimeMillis())
+                    }
+                }
             }
+            val s = settings.current()
+            val fresh = results.map { (p, r) -> p to r.getOrDefault(emptyList()) }.filter { it.second.isNotEmpty() }
             if (notify && s.notifyNewEpisodes) {
                 val announce = fresh.filter { it.first.notifyNewEpisodes }
                     .flatMap { (p, eps) -> eps.map { p.title to it.title } }
@@ -260,7 +379,10 @@ class PodcastRepository(
         episodeDao.setPlayed(ids, played)
         if (played) {
             ids.forEach { queueDao.remove(it) }
-            if (settings.current().autoDeletePlayed) ids.forEach { downloads.delete(it) }
+            if (settings.current().autoDeletePlayed) {
+                val starred = ids.chunked(500).flatMap { episodeDao.starredAmong(it) }.toSet()
+                downloads.delete(ids - starred)
+            }
             WidgetUpdater.updateQueue(context)
         }
     }
@@ -330,8 +452,10 @@ class PodcastRepository(
         return ok to (entries.size - ok)
     }
 
-    suspend fun exportOpml(output: OutputStream) {
-        val podcasts = podcastDao.subscriptions()
+    suspend fun hasPrivateFeeds(): Boolean = podcastDao.subscriptions().any { it.isPrivate }
+
+    suspend fun exportOpml(output: OutputStream, includePrivate: Boolean) {
+        val podcasts = podcastDao.subscriptions().filter { includePrivate || !it.isPrivate }
         withContext(Dispatchers.IO) { Opml.write(podcasts, output) }
     }
 
@@ -340,6 +464,8 @@ class PodcastRepository(
     }
 
     companion object {
+        private const val FRESH_LINK_INTERVAL_MS = 60_000L
+
         /** Turns podcast-app links (itpc://, pcast://, feed://, podcast://) into a fetchable URL. */
         fun normalizeFeedUrl(raw: String): String {
             var s = raw.trim()

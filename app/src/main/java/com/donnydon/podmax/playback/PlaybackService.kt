@@ -14,9 +14,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -30,6 +33,7 @@ import com.donnydon.podmax.R
 import com.donnydon.podmax.data.Chapters
 import com.donnydon.podmax.data.db.PodcastEntity
 import com.donnydon.podmax.data.net.Http
+import com.donnydon.podmax.data.net.HttpStatusException
 import com.donnydon.podmax.data.settings.AppSettings
 import com.donnydon.podmax.widget.WidgetUpdater
 import com.donnydon.podmax.work.Notifications
@@ -69,6 +73,8 @@ class PlaybackService : MediaLibraryService() {
     private var currentPodcast: PodcastEntity? = null
     private var tickerJob: Job? = null
     private var finishing = false
+    /** The renewed link that was last tried, so one that fails as well isn't tried forever. */
+    private var retriedUrl: String? = null
     private var pendingListenedMs = 0L
     private var pendingSavedMs = 0L
 
@@ -80,7 +86,14 @@ class PlaybackService : MediaLibraryService() {
         val http = OkHttpDataSource.Factory(Http.client).setUserAgent(Http.USER_AGENT)
         val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
         exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http), extractors))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http), extractors)
+                    .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+                        // A refused link stays refused; onPlayerError looks for a new one instead.
+                        override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+                            if (isDeadLink(info.exception)) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+                    })
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -285,20 +298,43 @@ class PlaybackService : MediaLibraryService() {
         override fun onAudioSessionIdChanged(audioSessionId: Int) = updateLoudness()
 
         override fun onPlayerError(error: PlaybackException) {
-            // A deleted or broken download: fall back to streaming from where we were.
             val uri = exo.currentMediaItem?.localConfiguration?.uri ?: return
             val id = currentEpisodeId
-            if (uri.scheme != "file" || id <= 0) return
+            if (id <= 0) return
             val position = exo.currentPosition
-            scope.launch {
-                container.downloads.delete(id)
-                val item = container.db.episodeDao().item(id) ?: return@launch
-                exo.setMediaItem(item.toMediaItem(null, skipTracking()), position)
-                exo.prepare()
-                exo.play()
+            if (uri.scheme == "file") {
+                // A deleted or broken download: fall back to streaming from where we were.
+                scope.launch {
+                    container.downloads.delete(id)
+                    stream(id, position)
+                }
+            } else if (isDeadLink(error)) {
+                // Private feeds hand out links that expire: get the current one and carry on.
+                scope.launch {
+                    val item = container.db.episodeDao().item(id) ?: return@launch
+                    val known = item.episode.audioUrl
+                    val loadedKnown = item.toMediaItem(null, skipTracking()).localConfiguration?.uri == uri
+                    // A refresh since this episode was loaded may already have brought a newer link.
+                    val fresh = (if (loadedKnown) container.repository.freshAudioUrl(id, known) else known)
+                    if (fresh == null || fresh == retriedUrl) return@launch
+                    retriedUrl = fresh
+                    if (currentEpisodeId == id && exo.playerError != null) stream(id, position)
+                }
             }
         }
     }
+
+    /** Loads an episode from the network, whatever is on the phone, and plays it if it was playing. */
+    private suspend fun stream(id: Long, positionMs: Long) {
+        val item = container.db.episodeDao().item(id) ?: return
+        exo.setMediaItem(item.toMediaItem(null, skipTracking()), positionMs)
+        exo.prepare()
+    }
+
+    private fun isDeadLink(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .any { HttpStatusException.isDeadLink(it.responseCode) }
 
     private fun onEpisodeChanged(id: Long) {
         if (id == currentEpisodeId) return

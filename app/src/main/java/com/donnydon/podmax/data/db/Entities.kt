@@ -6,6 +6,8 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.donnydon.podmax.data.net.FeedLogin
+import com.donnydon.podmax.data.net.PrivateFeeds
 
 @Entity(
     tableName = "podcasts",
@@ -33,7 +35,31 @@ data class PodcastEntity(
     val autoDownload: Boolean = false,
     val notifyNewEpisodes: Boolean = true,
     val newestFirst: Boolean = true,
+    /** Set by the listener or the feed itself; null means "judge by the address" (see [isPrivate]). */
+    val privateFeed: Boolean? = null,
+    /** Sign-in for feeds behind HTTP Basic authentication. */
+    val username: String? = null,
+    val password: String? = null,
+    /** Why the last refresh failed: an HTTP status or one of [FeedError]; [FeedError.NONE] when it worked. */
+    @ColumnInfo(defaultValue = "0") val feedErrorCode: Int = FeedError.NONE,
+    /** When refreshing started to fail, or 0. */
+    @ColumnInfo(defaultValue = "0") val feedErrorSince: Long = 0,
+    /** How many automatic downloads to keep: null uses the default from settings, 0 keeps all. */
+    val keepDownloads: Int? = null,
 )
+
+object FeedError {
+    const val NONE = 0
+    const val UNREADABLE = -1
+    const val UNREACHABLE = -2
+}
+
+/** True when the feed's address is personal to the listener and must not be passed on. */
+val PodcastEntity.isPrivate: Boolean
+    get() = privateFeed ?: (username != null || PrivateFeeds.looksPrivate(feedUrl))
+
+val PodcastEntity.login: FeedLogin?
+    get() = username?.let { FeedLogin(it, password.orEmpty()) }
 
 object DownloadState {
     const val NONE = 0
@@ -89,6 +115,9 @@ data class EpisodeEntity(
     val downloadedBytes: Long = 0,
     val downloadPath: String? = null,
     val addedAt: Long = 0,
+    /** Downloaded by PodMax rather than by hand. Only these are ever removed to stay within limits. */
+    @ColumnInfo(defaultValue = "0") val autoDownloaded: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val downloadedAt: Long = 0,
 )
 
 @Entity(
@@ -124,4 +153,21 @@ data class PodcastWithCounts(
     @Embedded val podcast: PodcastEntity,
     @ColumnInfo(name = "newCount") val newCount: Int,
     @ColumnInfo(name = "episodeCount") val episodeCount: Int,
+)
+
+/** A download as automatic clean-up sees it. */
+data class StoredDownload(
+    val id: Long,
+    val podcastId: Long,
+    val pubDate: Long,
+    val played: Boolean,
+    val bytes: Long,
+    /** Downloaded by PodMax rather than by hand. */
+    val automatic: Boolean,
+    /** The file is complete (otherwise it's waiting or in progress). */
+    val done: Boolean,
+    /** Starred, started, playing or in Up Next: never removed automatically. */
+    val protected: Boolean,
+    /** The podcast's own limit; null means the default. */
+    val keepDownloads: Int?,
 )

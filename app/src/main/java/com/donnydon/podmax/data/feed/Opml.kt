@@ -1,6 +1,8 @@
 package com.donnydon.podmax.data.feed
 
 import com.donnydon.podmax.data.db.PodcastEntity
+import com.donnydon.podmax.data.db.login
+import com.donnydon.podmax.data.net.FeedLogin
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.InputStream
@@ -50,7 +52,7 @@ object Opml {
         for (p in podcasts) {
             sb.append("    <outline type=\"rss\" text=\"").append(esc(p.title))
                 .append("\" title=\"").append(esc(p.title))
-                .append("\" xmlUrl=\"").append(esc(p.feedUrl)).append('"')
+                .append("\" xmlUrl=\"").append(esc(FeedLogin.join(p.feedUrl, p.login))).append('"')
             p.link?.let { sb.append(" htmlUrl=\"").append(esc(it)).append('"') }
             sb.append(" />\n")
         }

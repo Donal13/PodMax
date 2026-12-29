@@ -1,7 +1,9 @@
 package com.donnydon.podmax.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,12 +55,20 @@ import com.donnydon.podmax.playback.PlayerUiState
 import com.donnydon.podmax.ui.Format
 import com.donnydon.podmax.ui.LocalActions
 
+/**
+ * An episode in a list. While the listener is picking several rows, [selected] says whether this
+ * one is picked; it's null otherwise. [note] is added to the line above the title.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EpisodeRow(
     item: EpisodeItem,
     player: PlayerUiState,
     showPodcast: Boolean,
     modifier: Modifier = Modifier,
+    note: String? = null,
+    selected: Boolean? = null,
+    onSelect: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val actions = LocalActions.current
@@ -70,11 +82,22 @@ fun EpisodeRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { actions.open(e.id) }
+            .background(if (selected == true) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .combinedClickable(
+                onClick = { if (selected != null) onSelect?.invoke() else actions.open(e.id) },
+                onLongClickLabel = onSelect?.let { "Select" },
+                onLongClick = onSelect,
+            )
             .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        PodcastArt(item.artwork, 56.dp, Modifier.alpha(dim))
+        if (selected != null) {
+            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                Checkbox(checked = selected, onCheckedChange = null)
+            }
+        } else {
+            PodcastArt(item.artwork, 56.dp, Modifier.alpha(dim))
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).alpha(dim)) {
             val meta = buildList {
@@ -84,6 +107,7 @@ fun EpisodeRow(
                 else if (e.episodeNumber != null) add("Ep. ${e.episodeNumber}")
                 if (e.episodeType == "trailer") add("Trailer")
                 if (e.episodeType == "bonus") add("Bonus")
+                if (note != null) add(note)
             }.filter { it.isNotBlank() }.joinToString(" · ")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (e.starred) {
@@ -112,7 +136,7 @@ fun EpisodeRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selected == null) Row(verticalAlignment = Alignment.CenterVertically) {
                 PlayPill(
                     isPlaying = isPlaying,
                     isBuffering = isCurrent && player.isBuffering,

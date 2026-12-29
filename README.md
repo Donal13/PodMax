@@ -9,7 +9,8 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 - Add any RSS feed by link, or by tapping `itpc://`, `pcast://`, `podcast://` or `feed://` links on a website
 - Share a link to PodMax from your browser to open it as a podcast
 - Preview a show before following it
-- Import and export your subscriptions as OPML (to move from or to other apps)
+- Paid and members-only podcasts: paste the private RSS link from Patreon, Supercast, Supporting Cast and similar. PodMax marks these as private and never shares the link, renews audio links that expire, and tells you when a link stops working. You can swap in a new link without losing your place
+- Import and export your subscriptions as OPML (to move from or to other apps), with or without your private links
 
 **Library**
 - Grid of the shows you follow, with new-episode badges, sorted by recently updated, name or date added
@@ -33,7 +34,9 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 **Downloads**
 - Download episodes for offline listening, with progress, cancel and resume
 - Optional automatic download of new episodes, per podcast
-- Wi-Fi only option, and automatic removal of finished episodes
+- Grouped by podcast with the space each one uses, or sorted by date or size; select several to remove at once
+- Limits for automatic downloads: keep the latest 1, 3, 5 or 10 per podcast, and an overall storage limit. Episodes you downloaded yourself, starred, started or added to Up Next are never removed to make room
+- Wi-Fi only option, and automatic removal of finished episodes (starred ones stay)
 
 **Widgets**
 - **Player widget**, resizable:
@@ -53,6 +56,7 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 - No accounts, analytics, crash reporting or advertising SDKs. Your library, history and stats stay on the phone and are excluded from cloud backups.
 - The app only connects to the feeds and audio hosts you choose, and to Apple's directory when you search or browse charts.
 - **Tracking redirects are skipped.** Many podcasts send every play and download through measurement services (Podtrac, Spotify, Chartable, Podscribe, OP3, Magellan and others) that record your IP address. PodMax removes those hops and fetches the audio file directly. If a podcast won't play, you can turn this off in Settings → Privacy.
+- The rare feed that asks for a user name and password gets them only from you, only over HTTPS, and only on its own host. They're stored on the phone.
 - Every connection is upgraded to HTTPS when the host supports it. Plain HTTP is used only for old hosts that can't do encryption.
 - Podcast hosts still see your IP address when you stream or download, as with any website. Ads read by the hosts or inserted into the audio by the podcast's host are part of the audio file and can't be removed.
 

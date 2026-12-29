@@ -11,6 +11,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation.NavController
 import com.donnydon.podmax.AppContainer
 import com.donnydon.podmax.data.db.EpisodeItem
+import com.donnydon.podmax.data.db.PodcastEntity
+import com.donnydon.podmax.data.db.isPrivate
+import com.donnydon.podmax.data.net.PrivateFeeds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
@@ -109,15 +112,36 @@ class EpisodeActions(
         message(if (played) "Marked as played" else "Marked as unplayed")
     }
 
+    fun removeDownloads(ids: List<Long>) {
+        appScope.launch { container.downloads.remove(ids) }
+        message(if (ids.size == 1) "Download removed" else "Removed ${ids.size} downloads")
+    }
+
     fun setStarred(id: Long, starred: Boolean) {
         appScope.launch { container.repository.setStarred(id, starred) }
         message(if (starred) "Starred" else "Removed star")
     }
 
     fun share(item: EpisodeItem) {
-        val link = item.episode.link ?: item.episode.audioUrl
-        val text = "${item.episode.title} — ${item.podcastTitle}\n$link"
-        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        uiScope.launch {
+            val podcast = container.db.podcastDao().get(item.episode.podcastId) ?: return@launch
+            val e = item.episode
+            // The audio address of a private podcast works for anyone who gets it, on the listener's account.
+            val link = if (podcast.isPrivate) PrivateFeeds.shareableLink(e.link.takeIf { it != e.audioUrl }, podcast.feedUrl)
+            else e.link ?: e.audioUrl
+            shareText("${e.title} — ${item.podcastTitle}", link)
+        }
+    }
+
+    /** Shares a podcast's feed, or for a private one just its name and website. */
+    fun share(podcast: PodcastEntity) = shareText(
+        podcast.title,
+        if (podcast.isPrivate) PrivateFeeds.shareableLink(podcast.link, podcast.feedUrl) else podcast.feedUrl,
+    )
+
+    private fun shareText(title: String, link: String?) {
+        val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, listOfNotNull(title, link).joinToString("\n"))
         context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 

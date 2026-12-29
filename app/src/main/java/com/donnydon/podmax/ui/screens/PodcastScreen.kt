@@ -1,6 +1,5 @@
 package com.donnydon.podmax.ui.screens
 
-import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -45,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,15 +58,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.donnydon.podmax.data.FeedProblem
 import com.donnydon.podmax.data.db.PodcastEntity
+import com.donnydon.podmax.data.db.isPrivate
+import com.donnydon.podmax.data.feedProblem
+import com.donnydon.podmax.data.net.FeedLogin
+import com.donnydon.podmax.data.net.HttpStatusException
+import com.donnydon.podmax.data.net.PrivateFeeds
 import com.donnydon.podmax.ui.Format
 import com.donnydon.podmax.ui.LocalActions
 import com.donnydon.podmax.ui.LocalContainer
@@ -84,9 +95,10 @@ fun PreviewScreen(url: String) {
     val c = LocalContainer.current
     var attempt by remember { mutableStateOf(0) }
     var result by remember { mutableStateOf<Result<Long>?>(null) }
+    var login by remember { mutableStateOf<FeedLogin?>(null) }
     LaunchedEffect(url, attempt) {
         result = null
-        result = runCatching { c.repository.loadFeed(url) }
+        result = runCatching { c.repository.loadFeed(url, login) }
     }
     val r = result
     when {
@@ -94,14 +106,160 @@ fun PreviewScreen(url: String) {
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
         r.isSuccess -> PodcastScreen(r.getOrThrow())
+        (r.exceptionOrNull() as? HttpStatusException)?.code == 401 ->
+            ScreenScaffold(title = "Sign in", showBack = true) { padding ->
+                SignInForm(PrivateFeeds.display(url), failedBefore = login != null, Modifier.padding(padding)) {
+                    login = it
+                    attempt++
+                }
+            }
         else -> ScreenScaffold(title = "Podcast", showBack = true) { padding ->
             EmptyState(
                 icon = Icons.Filled.ErrorOutline,
                 title = "Couldn't load this podcast",
-                message = (r.exceptionOrNull()?.message ?: "Unknown error") + "\n\n$url",
+                message = (r.exceptionOrNull()?.message ?: "Unknown error") + "\n\n" + PrivateFeeds.display(url),
                 modifier = Modifier.padding(padding),
             ) {
                 Button(onClick = { attempt++ }) { Text("Try again") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignInForm(address: String, failedBefore: Boolean, modifier: Modifier, onSignIn: (FeedLogin) -> Unit) {
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text(
+            "This podcast needs a user name and password. They're kept on this phone and only sent to the podcast's host, " +
+                "over a secure connection.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (failedBefore) {
+            Spacer(Modifier.height(12.dp))
+            Text("That didn't work. Check the user name and password.", color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(12.dp))
+        LoginFields(username, { username = it }, password, { password = it })
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = {
+                onSignIn(FeedLogin(username.trim(), password))
+                password = "" // start clean if it turns out to be wrong
+            },
+            enabled = username.isNotBlank(),
+        ) {
+            Text("Sign in")
+        }
+    }
+}
+
+@Composable
+private fun LoginFields(username: String, onUsername: (String) -> Unit, password: String, onPassword: (String) -> Unit) {
+    OutlinedTextField(
+        value = username,
+        onValueChange = onUsername,
+        label = { Text("User name") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = password,
+        onValueChange = onPassword,
+        label = { Text("Password") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Replaces a podcast's link or login, for example after a membership was renewed. */
+@Composable
+private fun ChangeLinkDialog(p: PodcastEntity, onDismiss: () -> Unit) {
+    val c = LocalContainer.current
+    val actions = LocalActions.current
+    val scope = rememberCoroutineScope()
+    var link by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(p.username.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun save() {
+        val name = username.trim()
+        val login = if (name.isEmpty()) null
+        else FeedLogin(name, password.ifEmpty { p.password.orEmpty().takeIf { name == p.username }.orEmpty() })
+        busy = true
+        error = null
+        scope.launch {
+            runCatching { c.repository.changeFeedLink(p.id, link.ifBlank { p.feedUrl }, login) }
+                .onSuccess {
+                    actions.message("Link updated")
+                    onDismiss()
+                }
+                .onFailure { e ->
+                    error = if ((e as? HttpStatusException)?.code == 401) "The user name or password isn't right."
+                    else e.message ?: "That didn't work."
+                }
+            busy = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change link or sign-in") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Paste the new link, for example after renewing a membership. Your positions, stars and downloads stay.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    label = { Text("New link") },
+                    supportingText = { Text("Leave empty to keep ${PrivateFeeds.display(p.feedUrl)}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Only if the feed asks for them:", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(4.dp))
+                LoginFields(username, { username = it }, password, { password = it })
+                error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { save() }, enabled = !busy) { Text(if (busy) "Checking…" else "Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun FeedProblemCard(problem: FeedProblem, onRetry: () -> Unit, onChangeLink: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+            Text("This feed stopped working", style = MaterialTheme.typography.titleSmall)
+            Text(problem.message, style = MaterialTheme.typography.bodyMedium)
+            Row {
+                TextButton(onClick = onRetry) { Text("Try again") }
+                if (problem.needsNewLink) TextButton(onClick = onChangeLink) { Text("Change link") }
             }
         }
     }
@@ -113,7 +271,6 @@ fun PodcastScreen(podcastId: Long) {
     val c = LocalContainer.current
     val nav = LocalNav.current
     val actions = LocalActions.current
-    val context = LocalContext.current
     val podcastFlow = remember(podcastId) { c.db.podcastDao().observe(podcastId) }
     val podcast by podcastFlow.collectAsStateWithLifecycle(initialValue = null)
     val episodesFlow = remember(podcastId) { c.db.episodeDao().observeForPodcast(podcastId) }
@@ -124,6 +281,7 @@ fun PodcastScreen(podcastId: Long) {
     var searching by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var settingsSheet by remember { mutableStateOf(false) }
+    var changeLink by remember { mutableStateOf(false) }
     var confirmUnsubscribe by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
@@ -154,6 +312,18 @@ fun PodcastScreen(podcastId: Long) {
         if (p?.newestFirst == false) list.reversed() else list
     }
 
+    fun refresh() {
+        val current = p ?: return
+        refreshing = true
+        c.scope.launch {
+            val r = runCatching { c.repository.refreshPodcast(current, markNew = current.subscribed) }
+            refreshing = false
+            actions.message(
+                r.fold({ if (it.isEmpty()) "Up to date" else "${it.size} new episodes" }, { "Couldn't refresh: ${it.message}" })
+            )
+        }
+    }
+
     ScreenScaffold(
         title = p?.title.orEmpty(),
         showBack = true,
@@ -169,28 +339,19 @@ fun PodcastScreen(podcastId: Long) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = {
                         menu = false
-                        val current = p ?: return@DropdownMenuItem
-                        refreshing = true
-                        c.scope.launch {
-                            val r = runCatching { c.repository.refreshPodcast(current, markNew = current.subscribed) }
-                            refreshing = false
-                            actions.message(
-                                r.fold({ if (it.isEmpty()) "Up to date" else "${it.size} new episodes" }, { "Couldn't refresh: ${it.message}" })
-                            )
-                        }
+                        refresh()
                     })
                     DropdownMenuItem(text = { Text("Mark all as played") }, onClick = {
                         menu = false
                         c.scope.launch { c.repository.markAllPlayed(podcastId) }
                     })
-                    DropdownMenuItem(text = { Text("Share feed link") }, onClick = {
-                        menu = false
-                        p?.let {
-                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, "${it.title}\n${it.feedUrl}")
-                            context.startActivity(Intent.createChooser(send, null))
-                        }
-                    })
+                    DropdownMenuItem(
+                        text = { Text(if (p?.isPrivate == true) "Share podcast name" else "Share feed link") },
+                        onClick = {
+                            menu = false
+                            p?.let { actions.share(it) }
+                        },
+                    )
                     if (p?.subscribed == true) {
                         DropdownMenuItem(text = { Text("Unfollow") }, onClick = {
                             menu = false
@@ -219,6 +380,17 @@ fun PodcastScreen(podcastId: Long) {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            if (p.isPrivate) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Lock, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "Private feed",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             if (p.subscribed) {
                                 FilledTonalButton(onClick = { confirmUnsubscribe = true }) {
@@ -234,6 +406,9 @@ fun PodcastScreen(podcastId: Long) {
                                 }
                             }
                         }
+                    }
+                    remember(p) { p.feedProblem(System.currentTimeMillis()) }?.let { problem ->
+                        FeedProblemCard(problem, onRetry = { refresh() }, onChangeLink = { changeLink = true })
                     }
                     val description = remember(p.description) { ShowNotes.plain(p.description) }
                     if (description.isNotBlank()) {
@@ -304,7 +479,17 @@ fun PodcastScreen(podcastId: Long) {
     }
 
     if (settingsSheet && p != null) {
-        PodcastSettingsSheet(p, onDismiss = { settingsSheet = false })
+        PodcastSettingsSheet(
+            p,
+            onDismiss = { settingsSheet = false },
+            onChangeLink = {
+                settingsSheet = false
+                changeLink = true
+            },
+        )
+    }
+    if (changeLink && p != null) {
+        ChangeLinkDialog(p, onDismiss = { changeLink = false })
     }
     if (confirmUnsubscribe && p != null) {
         AlertDialog(
@@ -325,7 +510,7 @@ fun PodcastScreen(podcastId: Long) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit) {
+private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit, onChangeLink: () -> Unit) {
     val c = LocalContainer.current
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     fun save(update: PodcastEntity) {
@@ -345,6 +530,21 @@ private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit) {
                 supportingContent = { Text(if (settings.wifiOnlyDownloads) "Over Wi-Fi" else "Over any connection") },
                 trailingContent = { Switch(checked = p.autoDownload, onCheckedChange = { save(p.copy(autoDownload = it)) }) },
             )
+            if (p.autoDownload) {
+                val default = keepLabel(settings.keepDownloads)
+                ChoicePref(
+                    "Downloads to keep",
+                    p.keepDownloads?.let { keepLabel(it) } ?: "Default ($default)",
+                    listOf<Int?>(null) + KEEP_CHOICES,
+                    p.keepDownloads,
+                    label = { if (it == null) "Default ($default)" else keepLabel(it) },
+                ) {
+                    c.scope.launch {
+                        c.repository.updatePodcast(p.copy(keepDownloads = it))
+                        c.downloads.enforceLimits()
+                    }
+                }
+            }
             ListItem(
                 headlineContent = { Text("Notify about new episodes") },
                 trailingContent = { Switch(checked = p.notifyNewEpisodes, onCheckedChange = { save(p.copy(notifyNewEpisodes = it)) }) },
@@ -375,6 +575,16 @@ private fun PodcastSettingsSheet(p: PodcastEntity, onDismiss: () -> Unit) {
             }
             SecondsStepper("Skip intro", "Start new episodes this far in", p.skipIntroSec) { save(p.copy(skipIntroSec = it)) }
             SecondsStepper("Skip outro", "Finish episodes this long before the end", p.skipOutroSec) { save(p.copy(skipOutroSec = it)) }
+            ListItem(
+                headlineContent = { Text("Private feed") },
+                supportingContent = { Text("Its link is personal to you, so PodMax won't share it") },
+                trailingContent = { Switch(checked = p.isPrivate, onCheckedChange = { save(p.copy(privateFeed = it)) }) },
+            )
+            ListItem(
+                headlineContent = { Text("Change link or sign-in") },
+                supportingContent = { Text("For a renewed membership or a feed that moved") },
+                modifier = Modifier.clickable(onClick = onChangeLink),
+            )
         }
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,14 +53,21 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     val repo = c.settings
     val importOpml = rememberOpmlImport()
+    var exportPrivate by rememberSaveable { mutableStateOf(false) }
+    var askExportPrivate by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-opml")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         c.scope.launch {
             runCatching {
-                context.contentResolver.openOutputStream(uri)!!.use { c.repository.exportOpml(it) }
+                context.contentResolver.openOutputStream(uri)!!.use { c.repository.exportOpml(it, exportPrivate) }
             }.onSuccess { actions.message("Subscriptions exported") }
                 .onFailure { actions.message("Export failed") }
         }
+    }
+    fun export(includePrivate: Boolean) {
+        exportPrivate = includePrivate
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        exportLauncher.launch("podmax-subscriptions-$date.opml")
     }
     var confirmResetStats by remember { mutableStateOf(false) }
 
@@ -103,9 +111,35 @@ fun SettingsScreen() {
             SwitchPref("Wi-Fi only", "Don't use mobile data for downloads", s.wifiOnlyDownloads) {
                 scope.launch { repo.setWifiOnly(it) }
             }
-            SwitchPref("Remove played downloads", "Delete the file once an episode is finished", s.autoDeletePlayed) {
+            SwitchPref(
+                "Remove played downloads",
+                "Delete the file once an episode is finished. Starred episodes stay.",
+                s.autoDeletePlayed,
+            ) {
                 scope.launch { repo.setAutoDeletePlayed(it) }
             }
+            ChoicePref(
+                "Keep per podcast",
+                keepLabel(s.keepDownloads) + (if (s.keepDownloads > 0) ". Older automatic downloads are removed." else ".") +
+                    " You can choose differently in a podcast's settings.",
+                KEEP_CHOICES,
+                s.keepDownloads,
+                label = { keepLabel(it) },
+            ) { c.scope.launch { repo.setKeepDownloads(it); c.downloads.enforceLimits() } }
+            ChoicePref(
+                "Storage limit",
+                storageLabel(s.storageCapGb) +
+                    if (s.storageCapGb > 0) ". When it's full, played and then the oldest automatic downloads make room." else "",
+                listOf(0, 1, 2, 5, 10, 20, 50),
+                s.storageCapGb,
+                label = { storageLabel(it) },
+            ) { c.scope.launch { repo.setStorageCapGb(it); c.downloads.enforceLimits() } }
+            Text(
+                "These limits never remove episodes you downloaded yourself, starred, started or added to Up Next.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
             ActionPref("Download new episodes of every podcast", "Turns on automatic downloads for all you follow") {
                 c.scope.launch {
                     c.db.podcastDao().subscriptions().forEach { c.repository.updatePodcast(it.copy(autoDownload = true)) }
@@ -136,8 +170,7 @@ fun SettingsScreen() {
             SectionHeader("Subscriptions")
             ActionPref("Import from OPML", "Bring your podcasts over from another app", importOpml)
             ActionPref("Export to OPML", "Save a file listing every podcast you follow") {
-                val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                exportLauncher.launch("podmax-subscriptions-$date.opml")
+                scope.launch { if (c.repository.hasPrivateFeeds()) askExportPrivate = true else export(false) }
             }
 
             SectionHeader("Listening stats")
@@ -176,6 +209,25 @@ fun SettingsScreen() {
         }
     }
 
+    if (askExportPrivate) {
+        AlertDialog(
+            onDismissRequest = { askExportPrivate = false },
+            title = { Text("Include private podcasts?") },
+            text = {
+                Text(
+                    "You follow podcasts with a personal link, such as from Patreon. Anyone who gets a file with " +
+                        "those links can listen on your account. Include them only if you keep the file to yourself.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { askExportPrivate = false; export(false) }) { Text("Leave out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askExportPrivate = false; export(true) }) { Text("Include") }
+            },
+        )
+    }
+
     if (confirmResetStats) {
         AlertDialog(
             onDismissRequest = { confirmResetStats = false },
@@ -197,6 +249,16 @@ private fun refreshLabel(hours: Int) = when (hours) {
     24 -> "Once a day"
     else -> "Every $hours hours"
 }
+
+internal val KEEP_CHOICES = listOf(0, 1, 3, 5, 10)
+
+internal fun keepLabel(count: Int) = when (count) {
+    0 -> "All episodes"
+    1 -> "Latest episode"
+    else -> "Latest $count episodes"
+}
+
+private fun storageLabel(gb: Int) = if (gb == 0) "No limit" else "$gb GB"
 
 private fun themeLabel(mode: ThemeMode) = when (mode) {
     ThemeMode.SYSTEM -> "Follow system"
@@ -224,7 +286,7 @@ private fun ActionPref(title: String, summary: String?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun <T> ChoicePref(
+internal fun <T> ChoicePref(
     title: String,
     summary: String,
     options: List<T>,

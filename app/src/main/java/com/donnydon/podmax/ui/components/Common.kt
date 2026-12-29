@@ -112,6 +112,7 @@ fun ScreenScaffold(
     modifier: Modifier = Modifier,
     showBack: Boolean = false,
     scrollBehavior: TopAppBarScrollBehavior? = null,
+    navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
@@ -124,7 +125,9 @@ fun ScreenScaffold(
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    if (showBack) {
+                    if (navigationIcon != null) {
+                        navigationIcon()
+                    } else if (showBack) {
                         IconButton(onClick = { nav.popBackStack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }

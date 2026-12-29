@@ -47,6 +47,22 @@ interface PodcastDao {
     @Update
     suspend fun update(podcast: PodcastEntity)
 
+    @Query("UPDATE podcasts SET lastRefreshAt = :now, feedErrorCode = 0, feedErrorSince = 0 WHERE id = :id")
+    suspend fun setRefreshed(id: Long, now: Long)
+
+    @Query("SELECT * FROM podcasts WHERE username IS NOT NULL")
+    fun observeWithLogin(): Flow<List<PodcastEntity>>
+
+    /** Records a failed refresh, keeping the time of the first failure in a row. */
+    @Query(
+        """
+        UPDATE podcasts SET feedErrorCode = :code,
+            feedErrorSince = CASE WHEN feedErrorSince = 0 THEN :now ELSE feedErrorSince END
+        WHERE id = :id
+        """
+    )
+    suspend fun setFeedError(id: Long, code: Int, now: Long)
+
     @Query("DELETE FROM podcasts WHERE id = :id")
     suspend fun delete(id: Long)
 
@@ -124,8 +140,22 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE played = 1 AND downloadState = 3")
     suspend fun playedDownloads(): List<EpisodeEntity>
 
-    @Query("SELECT COALESCE(SUM(downloadedBytes), 0) FROM episodes WHERE downloadState = 3")
-    fun observeDownloadedBytes(): Flow<Long>
+    @Query("SELECT id FROM episodes WHERE starred = 1 AND id IN (:ids)")
+    suspend fun starredAmong(ids: List<Long>): List<Long>
+
+    /** Every finished or pending download, with what automatic clean-up has to respect. */
+    @Query(
+        """
+        SELECT e.id, e.podcastId, e.pubDate, e.played, e.downloadedBytes AS bytes,
+            e.autoDownloaded AS automatic, e.downloadState = 3 AS done,
+            (e.starred = 1 OR (e.played = 0 AND e.positionMs > 0) OR e.id = :currentEpisodeId
+                OR EXISTS(SELECT 1 FROM queue q WHERE q.episodeId = e.id)) AS protected,
+            p.keepDownloads AS keepDownloads
+        FROM episodes e JOIN podcasts p ON p.id = e.podcastId
+        WHERE e.downloadState IN (1, 2, 3)
+        """
+    )
+    suspend fun storedDownloads(currentEpisodeId: Long): List<StoredDownload>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(episodes: List<EpisodeEntity>): List<Long>
@@ -157,18 +187,40 @@ interface EpisodeDao {
     @Query("UPDATE episodes SET lastPlayedAt = 0")
     suspend fun clearHistory()
 
-    @Query("UPDATE episodes SET downloadState = :state, downloadedBytes = :bytes, downloadPath = :path WHERE id = :id")
-    suspend fun setDownload(id: Long, state: Int, bytes: Long, path: String?)
+    @Query(
+        """
+        UPDATE episodes SET downloadState = 1, downloadedBytes = 0, downloadPath = NULL,
+            autoDownloaded = :automatic, downloadedAt = 0
+        WHERE id = :id
+        """
+    )
+    suspend fun setDownloadQueued(id: Long, automatic: Boolean)
 
-    @Query("UPDATE episodes SET downloadState = :state, downloadedBytes = :bytes WHERE id = :id")
-    suspend fun setDownloadProgress(id: Long, state: Int, bytes: Long)
+    @Query(
+        """
+        UPDATE episodes SET downloadState = 0, downloadedBytes = 0, downloadPath = NULL,
+            autoDownloaded = 0, downloadedAt = 0
+        WHERE id IN (:ids)
+        """
+    )
+    suspend fun clearDownloads(ids: List<Long>)
+
+    /** Forgets every download, finished or not. */
+    @Query(
+        """
+        UPDATE episodes SET downloadState = 0, downloadedBytes = 0, downloadPath = NULL,
+            autoDownloaded = 0, downloadedAt = 0
+        WHERE downloadState != 0 OR downloadPath IS NOT NULL
+        """
+    )
+    suspend fun clearAllDownloads()
 
     /** Progress update that does nothing once the download was cancelled or deleted. */
     @Query("UPDATE episodes SET downloadState = 2, downloadedBytes = :bytes WHERE id = :id AND downloadState IN (1, 2)")
     suspend fun updateProgressIfActive(id: Long, bytes: Long): Int
 
-    @Query("UPDATE episodes SET downloadState = :state, downloadedBytes = :bytes, downloadPath = :path WHERE id = :id AND downloadState IN (1, 2)")
-    suspend fun finishIfActive(id: Long, state: Int, bytes: Long, path: String?): Int
+    @Query("UPDATE episodes SET downloadState = :state, downloadedBytes = :bytes, downloadPath = :path, downloadedAt = :now WHERE id = :id AND downloadState IN (1, 2)")
+    suspend fun finishIfActive(id: Long, state: Int, bytes: Long, path: String?, now: Long): Int
 
     @Query("UPDATE episodes SET fileSize = :size WHERE id = :id")
     suspend fun setFileSize(id: Long, size: Long)

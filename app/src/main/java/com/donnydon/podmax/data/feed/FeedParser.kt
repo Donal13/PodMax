@@ -16,6 +16,8 @@ data class ParsedFeed(
     val link: String?,
     val newFeedUrl: String?,
     val episodes: List<ParsedEpisode>,
+    /** The feed asks not to be listed in directories (itunes:block), as members-only feeds do. */
+    val unlisted: Boolean = false,
 )
 
 data class ParsedEpisode(
@@ -105,6 +107,7 @@ class FeedParser {
         var rssImage: String? = null
         var link: String? = null
         var newFeedUrl: String? = null
+        var unlisted = false
         val episodes = ArrayList<ParsedEpisode>()
         val depth = p.depth
         while (true) {
@@ -127,6 +130,7 @@ class FeedParser {
                 }
                 ns == Ns.ITUNES && p.name == "owner" -> owner = parseOwnerName(p)
                 ns == Ns.ITUNES && p.name == "new-feed-url" -> newFeedUrl = p.readText().ifBlank { null }
+                ns == Ns.ITUNES && p.name == "block" -> unlisted = p.readText().equals("yes", ignoreCase = true)
                 else -> p.skip()
             }
         }
@@ -139,6 +143,7 @@ class FeedParser {
             link = link,
             newFeedUrl = newFeedUrl,
             episodes = episodes,
+            unlisted = unlisted,
         )
     }
 

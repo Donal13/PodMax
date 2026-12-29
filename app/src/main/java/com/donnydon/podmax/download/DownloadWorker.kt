@@ -13,6 +13,7 @@ import com.donnydon.podmax.PodMaxApp
 import com.donnydon.podmax.R
 import com.donnydon.podmax.data.db.DownloadState
 import com.donnydon.podmax.data.net.Http
+import com.donnydon.podmax.data.net.HttpStatusException
 import com.donnydon.podmax.data.net.TrackingPrefixes
 import com.donnydon.podmax.work.Notifications
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val dao = container.db.episodeDao()
         val item = dao.item(id) ?: return Result.failure()
         val title = item.episode.title
+        if (item.episode.autoDownloaded && !container.downloads.hasRoomFor(item.episode)) {
+            // The storage limit is used up by newer episodes or ones the listener chose to keep.
+            container.downloads.delete(id)
+            return Result.success()
+        }
         // Long downloads run as a foreground service when Android allows it; if it doesn't (the
         // app is in the background), the download still runs and resumes on retry if stopped.
         runCatching { setForeground(foregroundInfo(id, title, 0, 0)) }
@@ -43,31 +49,36 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val part = File(dir, "$id.$ext.part")
 
         return try {
-            val url = if (container.settings.current().skipTrackingRedirects) {
-                TrackingPrefixes.strip(item.episode.audioUrl)
-            } else {
-                item.episode.audioUrl
+            try {
+                download(id, title, item.episode.audioUrl, part)
+            } catch (e: HttpStatusException) {
+                // Private feeds hand out links that expire. Ask the feed for the current one.
+                val fresh = if (e.isDeadLink) container.repository.freshAudioUrl(id, item.episode.audioUrl) else null
+                download(id, title, fresh ?: throw e, part)
             }
-            withContext(Dispatchers.IO) { download(id, title, url, part) }
             if (!part.renameTo(target)) throw IOException("Could not save the file")
-            val updated = dao.finishIfActive(id, DownloadState.DONE, target.length(), target.absolutePath)
+            val updated = dao.finishIfActive(
+                id, DownloadState.DONE, target.length(), target.absolutePath, System.currentTimeMillis(),
+            )
             if (updated == 0) target.delete() // cancelled at the last moment
+            else container.downloads.enforceLimits()
             Result.success()
         } catch (e: IOException) {
             if (isStopped) return Result.retry()
             if (runAttemptCount < 4) {
-                dao.finishIfActive(id, DownloadState.QUEUED, part.length(), null)
+                dao.finishIfActive(id, DownloadState.QUEUED, part.length(), null, 0)
                 Result.retry()
             } else {
                 part.delete()
-                dao.finishIfActive(id, DownloadState.FAILED, 0, null)
+                dao.finishIfActive(id, DownloadState.FAILED, 0, null, 0)
                 Notifications.showDownloadFailed(applicationContext, id, title)
                 Result.failure()
             }
         }
     }
 
-    private suspend fun download(id: Long, title: String, url: String, part: File) {
+    private suspend fun download(id: Long, title: String, audioUrl: String, part: File) = withContext(Dispatchers.IO) {
+        val url = if (container.settings.current().skipTrackingRedirects) TrackingPrefixes.strip(audioUrl) else audioUrl
         val dao = container.db.episodeDao()
         var have = if (part.exists()) part.length() else 0L
         val request = Request.Builder().url(url).apply {
@@ -76,9 +87,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         Http.downloadClient.newCall(request).execute().use { response ->
             if (response.code == 416) {
                 // Already complete.
-                return
+                return@withContext
             }
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            if (!response.isSuccessful) throw HttpStatusException(response.code, "HTTP ${response.code}")
             val append = response.code == 206 && have > 0
             if (!append) have = 0
             val body = response.body!!
@@ -101,7 +112,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                             lastUpdate = now
                             if (dao.updateProgressIfActive(id, written) == 0) {
                                 // Cancelled by the user.
-                                WorkManager.getInstance(applicationContext).cancelWorkById(this.id)
+                                WorkManager.getInstance(applicationContext).cancelWorkById(this@DownloadWorker.id)
                                 throw IOException("Cancelled")
                             }
                             runCatching { setForeground(foregroundInfo(id, title, written, total)) }

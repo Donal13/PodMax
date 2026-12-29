@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.donnydon.podmax.AppContainer
 import com.donnydon.podmax.data.db.PodcastWithCounts
+import com.donnydon.podmax.data.feedProblem
 import com.donnydon.podmax.data.settings.LibrarySort
 import com.donnydon.podmax.ui.EpisodeActions
 import com.donnydon.podmax.ui.LocalActions
@@ -210,6 +213,12 @@ private fun PodcastTile(p: PodcastWithCounts, onClick: () -> Unit) {
                     containerColor = MaterialTheme.colorScheme.primary,
                 ) { Text(if (p.newCount > 99) "99+" else "${p.newCount}") }
             }
+            if (remember(p.podcast) { p.podcast.feedProblem(System.currentTimeMillis()) } != null) {
+                Badge(
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                    containerColor = MaterialTheme.colorScheme.error,
+                ) { Icon(Icons.Filled.PriorityHigh, "Feed stopped working", Modifier.size(12.dp)) }
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -232,6 +241,12 @@ fun AddFeedDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
                 Text(
                     "Paste the podcast's RSS feed address, or the address of its website.",
                     style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Private links from Patreon and other memberships work too.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(

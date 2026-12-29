@@ -16,10 +16,13 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * The single HTTP client. No cookies are stored, no identifiers are sent: every request
- * carries only a generic user agent.
+ * carries only a generic user agent, plus the listener's own login for a feed that needs one.
  */
 object Http {
     val USER_AGENT = "PodMax/${BuildConfig.VERSION_NAME} (Android)"
+
+    /** Signs in to password-protected feeds. */
+    val logins = FeedLoginInterceptor()
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -31,6 +34,7 @@ object Http {
             .addNetworkInterceptor { chain ->
                 chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
             }
+            .addNetworkInterceptor(logins)
             .build()
     }
 
@@ -69,7 +73,8 @@ class HttpsUpgradeInterceptor : Interceptor {
         val secure = url.newBuilder().scheme("https").port(443).build()
         try {
             val response = chain.proceed(request.newBuilder().url(secure).build())
-            if (response.code < 400) return response
+            // 401 means https works and the login is wrong, so there's no reason to try without it.
+            if (response.code < 400 || response.code == 401) return response
             response.close()
         } catch (e: IOException) {
             if (chain.call().isCanceled()) throw e

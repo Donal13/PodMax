@@ -23,6 +23,8 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class LibrarySort { RECENTLY_UPDATED, TITLE, DATE_ADDED }
 
+enum class DownloadSort { BY_PODCAST, NEWEST, OLDEST, LARGEST, RECENTLY_DOWNLOADED }
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -34,6 +36,11 @@ data class AppSettings(
     val continuousPlayback: Boolean = true,
     val autoDeletePlayed: Boolean = false,
     val wifiOnlyDownloads: Boolean = true,
+    /** Automatic downloads to keep per podcast, unless it has its own limit. 0 keeps all. */
+    val keepDownloads: Int = 0,
+    /** Space downloads may use, in GB. 0 means no limit. */
+    val storageCapGb: Int = 0,
+    val downloadSort: DownloadSort = DownloadSort.BY_PODCAST,
     val refreshIntervalHours: Int = 6,
     val notifyNewEpisodes: Boolean = true,
     val librarySort: LibrarySort = LibrarySort.RECENTLY_UPDATED,
@@ -44,7 +51,9 @@ data class AppSettings(
     val askedNotificationPermission: Boolean = false,
     val skipTrackingRedirects: Boolean = true,
     val loaded: Boolean = false,
-)
+) {
+    val storageCapBytes: Long get() = storageCapGb * (1L shl 30)
+}
 
 class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     private object Keys {
@@ -58,6 +67,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val continuous = booleanPreferencesKey("continuous")
         val autoDelete = booleanPreferencesKey("auto_delete")
         val wifiOnly = booleanPreferencesKey("wifi_only")
+        val keepDownloads = intPreferencesKey("keep_downloads")
+        val storageCap = intPreferencesKey("storage_cap_gb")
+        val downloadSort = stringPreferencesKey("download_sort")
         val refreshHours = intPreferencesKey("refresh_hours")
         val notifyNew = booleanPreferencesKey("notify_new")
         val librarySort = stringPreferencesKey("library_sort")
@@ -82,6 +94,10 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
                 continuousPlayback = p[Keys.continuous] ?: true,
                 autoDeletePlayed = p[Keys.autoDelete] ?: false,
                 wifiOnlyDownloads = p[Keys.wifiOnly] ?: true,
+                keepDownloads = p[Keys.keepDownloads] ?: 0,
+                storageCapGb = p[Keys.storageCap] ?: 0,
+                downloadSort = p[Keys.downloadSort]?.let { runCatching { DownloadSort.valueOf(it) }.getOrNull() }
+                    ?: DownloadSort.BY_PODCAST,
                 refreshIntervalHours = p[Keys.refreshHours] ?: 6,
                 notifyNewEpisodes = p[Keys.notifyNew] ?: true,
                 librarySort = p[Keys.librarySort]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
@@ -114,6 +130,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setContinuousPlayback(v: Boolean) = edit { it[Keys.continuous] = v }
     suspend fun setAutoDeletePlayed(v: Boolean) = edit { it[Keys.autoDelete] = v }
     suspend fun setWifiOnly(v: Boolean) = edit { it[Keys.wifiOnly] = v }
+    suspend fun setKeepDownloads(v: Int) = edit { it[Keys.keepDownloads] = v }
+    suspend fun setStorageCapGb(v: Int) = edit { it[Keys.storageCap] = v }
+    suspend fun setDownloadSort(v: DownloadSort) = edit { it[Keys.downloadSort] = v.name }
     suspend fun setRefreshIntervalHours(v: Int) = edit { it[Keys.refreshHours] = v }
     suspend fun setNotifyNewEpisodes(v: Boolean) = edit { it[Keys.notifyNew] = v }
     suspend fun setLibrarySort(v: LibrarySort) = edit { it[Keys.librarySort] = v.name }
