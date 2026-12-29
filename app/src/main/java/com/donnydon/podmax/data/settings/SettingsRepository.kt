@@ -82,6 +82,13 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val saved = longPreferencesKey("stat_saved")
         val askedNotif = booleanPreferencesKey("asked_notif")
         val skipTracking = booleanPreferencesKey("skip_tracking")
+
+        // What goes into a backup, by type. Not the last episode (its id only means something on
+        // this phone; Backups handles it) and not whether this phone asked for permission.
+        val switches = listOf(dynamic, skipSilence, boost, continuous, autoDelete, wifiOnly, notifyNew, skipTracking)
+        val numbers = listOf(skipBack, skipForward, keepDownloads, storageCap, refreshHours, sleepMinutes)
+        val choices = listOf(theme, downloadSort, librarySort, directoryCountry)
+        val stats = listOf(listened, saved)
     }
 
     val settings: StateFlow<AppSettings> = context.dataStore.data
@@ -122,6 +129,26 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
+    }
+
+    /** The listener's settings and stats by name, for a backup. Settings never changed are left out. */
+    suspend fun export(): Map<String, Any> {
+        val names = (Keys.switches + Keys.numbers + Keys.choices + Keys.stats + Keys.speed).mapTo(HashSet()) { it.name }
+        return context.dataStore.data.first().asMap().mapKeys { it.key.name }.filterKeys { it in names }
+    }
+
+    /** Takes over stats from a backup and, if [withSettings], the settings as well. */
+    suspend fun restore(values: Map<String, Any>, withSettings: Boolean) = edit { p ->
+        // The larger one: restoring twice, or on the same phone, must not count anything double.
+        Keys.stats.forEach { key -> (values[key.name] as? Number)?.let { p[key] = maxOf(it.toLong(), p[key] ?: 0) } }
+        if (!withSettings) return@edit
+        fun <T : Any> put(key: Preferences.Key<T>, value: T?) {
+            if (value == null) p.remove(key) else p[key] = value
+        }
+        Keys.switches.forEach { put(it, values[it.name] as? Boolean) }
+        Keys.numbers.forEach { put(it, (values[it.name] as? Number)?.toInt()?.coerceAtLeast(0)) }
+        Keys.choices.forEach { put(it, values[it.name] as? String) }
+        put(Keys.speed, (values[Keys.speed.name] as? Number)?.toFloat()?.coerceIn(0.5f, 3f))
     }
 
     suspend fun setThemeMode(v: ThemeMode) = edit { it[Keys.theme] = v.name }

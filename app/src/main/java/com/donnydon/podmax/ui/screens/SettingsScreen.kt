@@ -53,13 +53,15 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     val repo = c.settings
     val importOpml = rememberOpmlImport()
+    val backUp = rememberBackup()
+    val restore = rememberRestore()
     var exportPrivate by rememberSaveable { mutableStateOf(false) }
     var askExportPrivate by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/x-opml")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         c.scope.launch {
             runCatching {
-                context.contentResolver.openOutputStream(uri)!!.use { c.repository.exportOpml(it, exportPrivate) }
+                context.contentResolver.openOutputStream(uri, "wt")!!.use { c.repository.exportOpml(it, exportPrivate) }
             }.onSuccess { actions.message("Subscriptions exported") }
                 .onFailure { actions.message("Export failed") }
         }
@@ -167,6 +169,14 @@ fun SettingsScreen() {
                 }
             }
 
+            SectionHeader("Backup")
+            ActionPref(
+                "Back up",
+                "Save your podcasts, positions, stars, history, Up Next and settings to a file. Downloaded audio isn't included.",
+                backUp,
+            )
+            ActionPref("Restore a backup", "On a new phone, or to get back what's missing", restore)
+
             SectionHeader("Subscriptions")
             ActionPref("Import from OPML", "Bring your podcasts over from another app", importOpml)
             ActionPref("Export to OPML", "Save a file listing every podcast you follow") {
@@ -194,7 +204,8 @@ fun SettingsScreen() {
             ) { scope.launch { repo.setSkipTrackingRedirects(it) } }
             Text(
                 "PodMax has no accounts, no ads, no analytics and no crash reporting. Your library, " +
-                    "history and stats never leave this phone, and nothing is included in cloud backups.\n\n" +
+                    "history and stats never leave this phone, unless you save a backup elsewhere yourself. Nothing is " +
+                    "included in cloud backups.\n\n" +
                     "The app only connects to: the podcast feeds and audio hosts you choose, and Apple's " +
                     "public directory when you search or browse charts, which gets your search words, the category " +
                     "and the country. Podcast hosts can see your IP address when you stream or download, like any website.",

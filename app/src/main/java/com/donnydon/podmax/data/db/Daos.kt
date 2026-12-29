@@ -29,6 +29,19 @@ interface PodcastDao {
     @Query("SELECT * FROM podcasts WHERE subscribed = 1 ORDER BY title COLLATE NOCASE")
     suspend fun subscriptions(): List<PodcastEntity>
 
+    /** Podcasts that are followed or have episodes the listener did something with. */
+    @Query(
+        """
+        SELECT * FROM podcasts WHERE subscribed = 1 OR id IN (
+            SELECT podcastId FROM episodes
+            WHERE positionMs > 0 OR played = 1 OR lastPlayedAt > 0 OR starred = 1 OR downloadState = 3
+               OR id IN (SELECT episodeId FROM queue) OR id = :currentEpisodeId
+        )
+        ORDER BY title COLLATE NOCASE
+        """
+    )
+    suspend fun toBackUp(currentEpisodeId: Long): List<PodcastEntity>
+
     @Query("SELECT * FROM podcasts WHERE id = :id")
     fun observe(id: Long): Flow<PodcastEntity?>
 
@@ -143,6 +156,18 @@ interface EpisodeDao {
 
     @Query("SELECT * FROM episodes WHERE podcastId = :podcastId")
     suspend fun allForPodcast(podcastId: Long): List<EpisodeEntity>
+
+    /** Episodes that differ from what the feed alone would bring back. */
+    @Query(
+        """
+        SELECT * FROM episodes WHERE podcastId = :podcastId AND (
+            positionMs > 0 OR played = 1 OR lastPlayedAt > 0 OR starred = 1 OR isNew = 1 OR downloadState = 3
+            OR id IN (SELECT episodeId FROM queue) OR id = :currentEpisodeId
+        )
+        ORDER BY pubDate DESC
+        """
+    )
+    suspend fun toBackUp(podcastId: Long, currentEpisodeId: Long): List<EpisodeEntity>
 
     @Query("SELECT * FROM episodes WHERE podcastId = :podcastId AND downloadPath IS NOT NULL")
     suspend fun withFilesForPodcast(podcastId: Long): List<EpisodeEntity>

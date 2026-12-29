@@ -348,6 +348,9 @@ class PodcastRepository(
         val known = KnownEpisodes(
             episodeDao.allForPodcast(podcastId), feed.episodes, matchTitles = existing != null && link != null,
         )
+        // A podcast from a backup whose feed is read for the first time: only what was published
+        // since the backup is news, the rest is its back catalogue.
+        val newSince = if (existing != null && existing.lastRefreshAt == 0L) existing.latestEpisodeAt else null
         val toInsert = ArrayList<EpisodeEntity>()
         val toUpdate = ArrayList<EpisodeEntity>()
         for (e in feed.episodes) {
@@ -369,7 +372,7 @@ class PodcastRepository(
                     season = e.season,
                     episodeNumber = e.episodeNumber,
                     episodeType = e.episodeType,
-                    isNew = markNew,
+                    isNew = markNew && (newSince == null || e.pubDate > newSince),
                     addedAt = now,
                 )
             } else {
@@ -395,7 +398,7 @@ class PodcastRepository(
         val ids = if (toInsert.isEmpty()) emptyList() else episodeDao.insertAll(toInsert)
         if (toUpdate.isNotEmpty()) episodeDao.updateAll(toUpdate)
         val inserted = toInsert.zip(ids).filter { it.second > 0 }.map { (e, id) -> e.copy(id = id) }
-        podcastId to inserted
+        podcastId to if (newSince == null) inserted else inserted.filter { it.isNew }
     }
 
     /**

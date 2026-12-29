@@ -12,6 +12,7 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 - Share a link to PodMax from your browser to open it as a podcast
 - Preview a show before following it
 - Paid and members-only podcasts: paste the private RSS link from Patreon, Supercast, Supporting Cast and similar. PodMax marks these as private and never shares the link, renews audio links that expire, and tells you when a link stops working. You can swap in a new link without losing your place
+- Back up everything to one file you keep: podcasts, positions, stars, history, Up Next, settings and stats (not the downloaded audio). Restoring it on a new phone picks up where you left off, and on a phone in use it only adds, never removes
 - Import and export your subscriptions as OPML (to move from or to other apps), with or without your private links
 
 **Library**
@@ -55,7 +56,7 @@ A private podcast player for Android. No accounts, ads, analytics, AI features o
 
 ## Privacy
 
-- No accounts, analytics, crash reporting or advertising SDKs. Your library, history and stats stay on the phone and are excluded from cloud backups.
+- No accounts, analytics, crash reporting or advertising SDKs. Your library, history and stats stay on the phone and are excluded from cloud backups. A backup file is only made when you ask, and goes where you save it. It isn't encrypted, so keep it private if you include members-only podcasts.
 - The app only connects to the feeds and audio hosts you choose, and to Apple's directory when you search, browse charts or open an Apple Podcasts link. Apple gets your search words, the category and the country, nothing about you. Opening a website link or a show's recommendations reads those pages and feeds.
 - **Tracking redirects are skipped.** Many podcasts send every play and download through measurement services (Podtrac, Spotify, Chartable, Podscribe, OP3, Magellan and others) that record your IP address. PodMax removes those hops and fetches the audio file directly. If a podcast won't play, you can turn this off in Settings → Privacy.
 - The rare feed that asks for a user name and password gets them only from you, only over HTTPS, and only on its own host. They're stored on the phone.
@@ -74,7 +75,7 @@ The ready-to-install file is `dist/PodMax-1.0.0.apk`.
 1. Copy the APK to the phone.
 2. Open it and allow "Install unknown apps" for the file manager you're using.
 
-Updates install over the existing app as long as they're signed with the same key, which is `podmax-release.jks` plus `keystore.properties`. **Back both files up.** Without them, a new version can only be installed after uninstalling the old one, which erases your library.
+Updates install over the existing app as long as they're signed with the same key, which is `podmax-release.jks` plus `keystore.properties`. **Back both files up.** Without them, a new version can only be installed after uninstalling the old one, which erases your library (Settings → Back up saves it first).
 
 For Android Auto: an app installed outside the Play Store only shows up after you enable "Unknown sources" in Android Auto's developer settings (tap the version number in Android Auto's settings 10 times to unlock them).
 
@@ -85,5 +86,5 @@ Requirements: JDK 17+ (21 used), Android SDK with platform 36.
 ```bash
 ./gradlew :app:assembleRelease      # signed, shrunk APK → app/build/outputs/apk/release/
 ./gradlew :app:assembleDebug        # debug build, installs alongside as "com.donnydon.podmax.debug"
-./gradlew :app:testDebugUnitTest    # feed, directory, OPML, private feed and clean-up tests
+./gradlew :app:testDebugUnitTest    # feed, directory, OPML, private feed, clean-up and backup tests
 ```

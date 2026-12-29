@@ -80,6 +80,7 @@ fun LibraryScreen() {
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     val refreshing by c.repository.refreshing.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val restore = rememberRestore()
     var addDialog by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
@@ -153,10 +154,12 @@ fun LibraryScreen() {
                 list.isEmpty() -> EmptyState(
                     icon = Icons.Filled.Podcasts,
                     title = "No podcasts yet",
-                    message = "Search for shows in Discover, paste a link, or import an OPML file from another app.",
+                    message = "Search for shows in Discover, paste a link, or import an OPML file from another app. " +
+                        "Had PodMax before? Restore your backup.",
                 ) {
                     Button(onClick = { (nav as NavHostController).navigateToTab(Routes.DISCOVER) }) { Text("Find podcasts") }
                     TextButton(onClick = { addDialog = true }) { Text("Add by link") }
+                    TextButton(onClick = restore) { Text("Restore a backup") }
                 }
                 else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 104.dp),

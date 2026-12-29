@@ -3,7 +3,7 @@
 Private, Android-only podcast player (Kotlin, Jetpack Compose, Media3). The owner wants **no tracking, no ads, no AI features (no transcripts, summaries, or "smart" anything)**. Don't add analytics, crash reporting, Firebase, or any third-party SDK that phones home.
 
 ## Layout
-- `data/` — Room (`db/`), DataStore settings, feed + OPML parsing (`feed/`), Apple directory search and charts, feed finding from websites (`search/`), OkHttp client with https-upgrade and tracking-prefix stripping (`net/`), `PodcastRepository` (subscribe/refresh/queue).
+- `data/` — Room (`db/`), DataStore settings, feed + OPML parsing (`feed/`), Apple directory search and charts, feed finding from websites (`search/`), OkHttp client with https-upgrade and tracking-prefix stripping (`net/`), backup and restore (`backup/`), `PodcastRepository` (subscribe/refresh/queue).
 - `playback/` — `PlaybackService` (MediaLibraryService: notification, lock screen, headset keys, Android Auto, resumption), `PodPlayer` (ForwardingPlayer for skip durations), `SleepTimer`, `PlayerConnection` (UI's MediaController), `NowPlaying` (in-process state for widgets/UI).
 - `download/` — WorkManager `DownloadWorker` (Range-resume, cancel-safe DB updates), `DownloadLimits` (which automatic downloads to remove).
 - `work/` — `RefreshWorker` (periodic feed refresh) and notifications.
@@ -21,6 +21,8 @@ Private, Android-only podcast player (Kotlin, Jetpack Compose, Media3). The owne
 - Discovery stays free of algorithms: charts and search come from Apple, recommendations only from the podcast's own `podcast:podroll`. Podrolls rarely include names, so `RecommendedViewModel` reads each recommended feed (`PodcastRepository.peek`), and only when the listener opens the list.
 - `PodcastRepository.open` takes any address (feed, Apple Podcasts link, website). A website feed below the page's own path wins; several candidates become a choice instead of a guess.
 - Apple's `episodeGuid` is often Apple's own id, not the feed's guid. `EpisodeDao.find` falls back to the same title with the closest date.
+- Backups (`BackupFile`) hold one JSON object per line. When adding a column the listener controls, or a setting, add it there (`json`/`podcast`/`episode`) and to the lists in `SettingsRepository.Keys`; readers skip what they don't know, so `FORMAT` only changes if old apps would misread the file. Restoring merges and never removes (`Merge.kt`).
+- `lastRefreshAt = 0` marks a restored podcast whose feed hasn't been read yet: its first refresh only treats episodes newer than `latestEpisodeAt` as new, or the whole back catalogue would be announced and downloaded.
 - Newly parsed feed fields need the etags cleared in the migration (`PodDatabase.RefetchFeeds`), or unchanged feeds answer 304 and never fill them in.
 - Widget `SizeMode.Responsive` buckets: the launcher picks the bucket *closest* (not largest) to the real size, so each layout has narrow and wide buckets.
 
