@@ -46,6 +46,8 @@ data class PodcastEntity(
     @ColumnInfo(defaultValue = "0") val feedErrorSince: Long = 0,
     /** How many automatic downloads to keep: null uses the default from settings, 0 keeps all. */
     val keepDownloads: Int? = null,
+    /** Podcasts this one recommends, as stored by Recommendations. */
+    val recommendations: String? = null,
 )
 
 object FeedError {

@@ -66,7 +66,9 @@ import com.donnydon.podmax.ui.screens.PlayerScreen
 import com.donnydon.podmax.ui.screens.PodcastScreen
 import com.donnydon.podmax.ui.screens.PreviewScreen
 import com.donnydon.podmax.ui.screens.QueueScreen
+import com.donnydon.podmax.ui.screens.RecommendedScreen
 import com.donnydon.podmax.ui.screens.SettingsScreen
+import com.donnydon.podmax.ui.screens.WantedEpisode
 import com.donnydon.podmax.work.Notifications
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -162,8 +164,25 @@ fun PodMaxAppUi(container: AppContainer, intents: MutableStateFlow<Intent?>) {
                 ) { PodcastScreen(it.arguments?.getLong("id") ?: -1) }
                 composable(
                     Routes.PREVIEW,
-                    arguments = listOf(navArgument("url") { type = NavType.StringType; defaultValue = "" }),
-                ) { PreviewScreen(it.arguments?.getString("url").orEmpty()) }
+                    arguments = listOf(
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("guid") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("date") { type = NavType.LongType; defaultValue = 0L },
+                    ),
+                ) {
+                    val args = it.arguments
+                    val guid = args?.getString("guid").orEmpty()
+                    PreviewScreen(
+                        args?.getString("url").orEmpty(),
+                        if (guid.isEmpty()) null
+                        else WantedEpisode(guid, args?.getString("title").orEmpty(), args?.getLong("date") ?: 0),
+                    )
+                }
+                composable(
+                    Routes.RECOMMENDED,
+                    arguments = listOf(navArgument("id") { type = NavType.LongType }),
+                ) { RecommendedScreen(it.arguments?.getLong("id") ?: -1) }
                 composable(
                     Routes.EPISODE,
                     arguments = listOf(navArgument("id") { type = NavType.LongType }),

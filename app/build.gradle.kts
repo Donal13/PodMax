@@ -122,4 +122,6 @@ dependencies {
     testImplementation(libs.junit)
     // The XML pull parser Android ships, so feed parsing can be tested on the JVM.
     testImplementation(libs.kxml2)
+    // Same for the org.json classes, which are empty stubs in JVM tests.
+    testImplementation(libs.org.json)
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -14,9 +15,9 @@ import com.donnydon.podmax.data.db.EpisodeItem
 import com.donnydon.podmax.data.db.PodcastEntity
 import com.donnydon.podmax.data.db.isPrivate
 import com.donnydon.podmax.data.net.PrivateFeeds
+import com.donnydon.podmax.data.search.DirectoryEpisode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.net.URLEncoder
 
 val LocalContainer = staticCompositionLocalOf<AppContainer> { error("No container") }
 val LocalNav = staticCompositionLocalOf<NavController> { error("No nav controller") }
@@ -30,7 +31,8 @@ object Routes {
     const val DOWNLOADS = "downloads"
     const val DISCOVER = "discover"
     const val PODCAST = "podcast/{id}"
-    const val PREVIEW = "preview?url={url}"
+    const val PREVIEW = "preview?url={url}&guid={guid}&title={title}&date={date}"
+    const val RECOMMENDED = "recommended/{id}"
     const val EPISODE = "episode/{id}"
     const val PLAYER = "player"
     const val HISTORY = "history"
@@ -38,7 +40,14 @@ object Routes {
 
     fun podcast(id: Long) = "podcast/$id"
     fun episode(id: Long) = "episode/$id"
-    fun preview(url: String) = "preview?url=" + URLEncoder.encode(url, "UTF-8")
+    fun recommended(id: Long) = "recommended/$id"
+
+    /** Opens any address that leads to a podcast. */
+    fun preview(url: String) = "preview?url=" + Uri.encode(url)
+
+    /** Opens an episode found in the directory. */
+    fun preview(e: DirectoryEpisode) =
+        preview(e.feedUrl) + "&guid=" + Uri.encode(e.guid) + "&title=" + Uri.encode(e.title) + "&date=" + e.pubDate
 }
 
 /** Everything a list row or detail screen can do with an episode. */

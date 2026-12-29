@@ -41,6 +41,8 @@ data class AppSettings(
     /** Space downloads may use, in GB. 0 means no limit. */
     val storageCapGb: Int = 0,
     val downloadSort: DownloadSort = DownloadSort.BY_PODCAST,
+    /** Country for charts and search, as a two-letter code. Null follows the phone's region. */
+    val directoryCountry: String? = null,
     val refreshIntervalHours: Int = 6,
     val notifyNewEpisodes: Boolean = true,
     val librarySort: LibrarySort = LibrarySort.RECENTLY_UPDATED,
@@ -70,6 +72,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val keepDownloads = intPreferencesKey("keep_downloads")
         val storageCap = intPreferencesKey("storage_cap_gb")
         val downloadSort = stringPreferencesKey("download_sort")
+        val directoryCountry = stringPreferencesKey("directory_country")
         val refreshHours = intPreferencesKey("refresh_hours")
         val notifyNew = booleanPreferencesKey("notify_new")
         val librarySort = stringPreferencesKey("library_sort")
@@ -98,6 +101,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
                 storageCapGb = p[Keys.storageCap] ?: 0,
                 downloadSort = p[Keys.downloadSort]?.let { runCatching { DownloadSort.valueOf(it) }.getOrNull() }
                     ?: DownloadSort.BY_PODCAST,
+                directoryCountry = p[Keys.directoryCountry],
                 refreshIntervalHours = p[Keys.refreshHours] ?: 6,
                 notifyNewEpisodes = p[Keys.notifyNew] ?: true,
                 librarySort = p[Keys.librarySort]?.let { runCatching { LibrarySort.valueOf(it) }.getOrNull() }
@@ -132,6 +136,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun setWifiOnly(v: Boolean) = edit { it[Keys.wifiOnly] = v }
     suspend fun setKeepDownloads(v: Int) = edit { it[Keys.keepDownloads] = v }
     suspend fun setStorageCapGb(v: Int) = edit { it[Keys.storageCap] = v }
+    suspend fun setDirectoryCountry(v: String?) = edit {
+        if (v == null) it.remove(Keys.directoryCountry) else it[Keys.directoryCountry] = v
+    }
     suspend fun setDownloadSort(v: DownloadSort) = edit { it[Keys.downloadSort] = v.name }
     suspend fun setRefreshIntervalHours(v: Int) = edit { it[Keys.refreshHours] = v }
     suspend fun setNotifyNewEpisodes(v: Boolean) = edit { it[Keys.notifyNew] = v }

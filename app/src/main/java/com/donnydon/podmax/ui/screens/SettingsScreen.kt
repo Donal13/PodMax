@@ -196,8 +196,8 @@ fun SettingsScreen() {
                 "PodMax has no accounts, no ads, no analytics and no crash reporting. Your library, " +
                     "history and stats never leave this phone, and nothing is included in cloud backups.\n\n" +
                     "The app only connects to: the podcast feeds and audio hosts you choose, and Apple's " +
-                    "public directory when you search or browse charts. Podcast hosts can see your IP " +
-                    "address when you stream or download, like any website.",
+                    "public directory when you search or browse charts, which gets your search words, the category " +
+                    "and the country. Podcast hosts can see your IP address when you stream or download, like any website.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),

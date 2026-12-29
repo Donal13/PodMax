@@ -13,11 +13,16 @@ import com.donnydon.podmax.data.feed.FeedParseException
 import com.donnydon.podmax.data.feed.FeedParser
 import com.donnydon.podmax.data.feed.Opml
 import com.donnydon.podmax.data.feed.ParsedFeed
+import com.donnydon.podmax.data.feed.Recommendations
 import com.donnydon.podmax.data.net.FeedLogin
 import com.donnydon.podmax.data.net.HostLogin
 import com.donnydon.podmax.data.net.Http
 import com.donnydon.podmax.data.net.HttpStatusException
 import com.donnydon.podmax.data.net.PrivateFeeds
+import com.donnydon.podmax.data.search.Countries
+import com.donnydon.podmax.data.search.DirectoryPodcast
+import com.donnydon.podmax.data.search.FeedFinder
+import com.donnydon.podmax.data.search.PodcastDirectory
 import com.donnydon.podmax.data.settings.SettingsRepository
 import com.donnydon.podmax.download.Downloads
 import com.donnydon.podmax.work.Notifications
@@ -34,6 +39,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
@@ -45,6 +51,7 @@ class PodcastRepository(
     private val db: PodDatabase,
     private val settings: SettingsRepository,
     private val downloads: Downloads,
+    private val directory: PodcastDirectory,
 ) {
     private val podcastDao = db.podcastDao()
     private val episodeDao = db.episodeDao()
@@ -68,6 +75,7 @@ class PodcastRepository(
         login: FeedLogin?,
         etag: String? = null,
         lastModified: String? = null,
+        maxItems: Int = Int.MAX_VALUE,
     ): FetchResult = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).apply {
             etag?.let { header("If-None-Match", it) }
@@ -79,8 +87,11 @@ class PodcastRepository(
             if (!response.isSuccessful) {
                 throw HttpStatusException(response.code, "The feed returned HTTP ${response.code}")
             }
+            if (FeedFinder.isWebPage(response.peekBody(2048).string())) {
+                throw WebPageException(response.request.url, response.peekBody(MAX_PAGE_BYTES).string())
+            }
             val feed = try {
-                response.body!!.byteStream().use { FeedParser().parse(it) }
+                response.body!!.byteStream().use { FeedParser().parse(it, maxItems) }
             } catch (e: XmlPullParserException) {
                 throw FeedParseException("This doesn't look like a podcast feed")
             }
@@ -91,6 +102,64 @@ class PodcastRepository(
     /** Fetches a whole feed, even if the host says it hasn't changed. */
     private suspend fun fetchAll(url: String, login: FeedLogin?): FetchResult.Fetched =
         fetch(url, login) as? FetchResult.Fetched ?: throw FeedParseException("The feed could not be read")
+
+    /** What an address turned out to be. */
+    sealed interface Opened {
+        data class Podcast(val id: Long) : Opened
+
+        /** A website with several podcasts to choose from. */
+        data class Choice(val podcasts: List<DirectoryPodcast>) : Opened
+    }
+
+    /**
+     * Opens whatever address the listener has: a feed, a link to Apple Podcasts or the show's
+     * website. Podcasts are stored as by [loadFeed].
+     */
+    suspend fun open(address: String, login: FeedLogin? = null): Opened {
+        val url = normalizeFeedUrl(address)
+        FeedFinder.appleId(url)?.let { id ->
+            val podcast = directory.lookup(listOf(id), FeedFinder.appleCountry(url) ?: country()).firstOrNull()
+                ?: throw FeedParseException("Apple doesn't list a public feed for this podcast. It may be for subscribers only.")
+            return Opened.Podcast(loadFeed(podcast.feedUrl))
+        }
+        FeedFinder.withoutFeed(url)?.let { throw FeedParseException(it) }
+        val page = try {
+            return Opened.Podcast(loadFeed(address, login))
+        } catch (e: WebPageException) {
+            e
+        }
+        val found = podcastsOn(page)
+        return when (found.size) {
+            0 -> throw FeedParseException("There's no podcast feed on that page. Try searching for the show by name.")
+            1 -> Opened.Podcast(loadFeed(found.single().feedUrl))
+            else -> Opened.Choice(found)
+        }
+    }
+
+    private suspend fun country() = Countries.resolve(settings.current().directoryCountry)
+
+    /** The podcasts a web page links to; just the one if the page is clearly about it. */
+    private suspend fun podcastsOn(page: WebPageException): List<DirectoryPodcast> = coroutineScope {
+        val links = FeedFinder.links(page.url, page.html)
+        val listed = async {
+            runCatching { directory.lookup(links.appleIds, country()) }.getOrDefault(emptyList())
+        }
+        // Blogs announce feeds too; only those with audio among the first items count.
+        val feeds = links.feeds.map { url -> async { runCatching { peek(url, maxItems = 10) }.getOrNull() } }.awaitAll()
+        feeds.take(links.ownFeeds).filterNotNull().firstOrNull()?.let { return@coroutineScope listOf(it) }
+        // The same show is often linked both ways, sometimes with different addresses.
+        (feeds.filterNotNull() + listed.await()).distinctBy { it.feedUrl }.distinctBy { it.title.lowercase() }
+    }
+
+    /**
+     * Reads the top of a feed without storing anything, to show what it is. Null if none of the
+     * first [maxItems] items has audio.
+     */
+    suspend fun peek(feedUrl: String, maxItems: Int): DirectoryPodcast? {
+        val feed = (fetch(feedUrl, login = null, maxItems = maxItems) as? FetchResult.Fetched)?.feed ?: return null
+        if (feed.episodes.isEmpty()) return null
+        return DirectoryPodcast(feed.title, feed.author, feedUrl, feed.artworkUrl, genre = null)
+    }
 
     /**
      * Fetches a feed and stores it. A feed not in the database yet is stored as an unsubscribed
@@ -248,6 +317,7 @@ class PodcastRepository(
                     etag = result.etag,
                     lastModified = result.lastModified,
                     privateFeed = true.takeIf { feed.unlisted },
+                    recommendations = Recommendations.encode(feed.recommendations),
                     username = link?.login?.username,
                     password = link?.login?.password,
                 )
@@ -266,6 +336,7 @@ class PodcastRepository(
                     etag = if (newUrl != null) null else result.etag,
                     lastModified = if (newUrl != null) null else result.lastModified,
                     privateFeed = existing.privateFeed ?: true.takeIf { feed.unlisted },
+                    recommendations = Recommendations.encode(feed.recommendations),
                     username = if (link != null) link.login?.username else existing.username,
                     password = if (link != null) link.login?.password else existing.password,
                     feedErrorCode = FeedError.NONE,
@@ -465,6 +536,7 @@ class PodcastRepository(
 
     companion object {
         private const val FRESH_LINK_INTERVAL_MS = 60_000L
+        private const val MAX_PAGE_BYTES = 3L * 1024 * 1024
 
         /** Turns podcast-app links (itpc://, pcast://, feed://, podcast://) into a fetchable URL. */
         fun normalizeFeedUrl(raw: String): String {
@@ -483,6 +555,9 @@ class PodcastRepository(
         }
     }
 }
+
+/** The address leads to a web page, not a feed. */
+class WebPageException(val url: HttpUrl, val html: String) : FeedParseException("That's a web page, not a podcast feed")
 
 /**
  * The length to keep when a feed refresh brings [feedDurationMs] for a known episode. Hosts that

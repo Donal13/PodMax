@@ -18,6 +18,8 @@ data class ParsedFeed(
     val episodes: List<ParsedEpisode>,
     /** The feed asks not to be listed in directories (itunes:block), as members-only feeds do. */
     val unlisted: Boolean = false,
+    /** Podcasts this one recommends to its listeners. */
+    val recommendations: List<RecommendedFeed> = emptyList(),
 )
 
 data class ParsedEpisode(
@@ -37,13 +39,17 @@ data class ParsedEpisode(
     val episodeType: String?,
 )
 
-class FeedParseException(message: String) : Exception(message)
+open class FeedParseException(message: String) : Exception(message)
 
 /**
  * Parses RSS 2.0 podcast feeds, including the iTunes and Podcasting 2.0 namespaces, and
  * (minimally) Atom feeds with enclosure links. Transcript tags are deliberately ignored.
  */
 class FeedParser {
+    private companion object {
+        const val MAX_RECOMMENDATIONS = 30
+    }
+
     private object Ns {
         const val ITUNES = "http://www.itunes.com/dtds/podcast-1.0.dtd"
         const val CONTENT = "http://purl.org/rss/1.0/modules/content/"
@@ -76,7 +82,11 @@ class FeedParser {
 
     private fun isRss(ns: String?) = ns.isNullOrEmpty() || ns == rssNs
 
-    fun parse(input: InputStream): ParsedFeed {
+    private var maxItems = Int.MAX_VALUE
+
+    /** Parses a feed. With [maxItems], stops after that many items and leaves the rest unread. */
+    fun parse(input: InputStream, maxItems: Int = Int.MAX_VALUE): ParsedFeed {
+        this.maxItems = maxItems
         val p = XmlPullParserFactory.newInstance().newPullParser()
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
         runCatching { p.setFeature("http://xmlpull.org/v1/doc/features.html#relaxed", true) }
@@ -108,6 +118,8 @@ class FeedParser {
         var link: String? = null
         var newFeedUrl: String? = null
         var unlisted = false
+        var recommendations = emptyList<RecommendedFeed>()
+        var items = 0
         val episodes = ArrayList<ParsedEpisode>()
         val depth = p.depth
         while (true) {
@@ -121,7 +133,10 @@ class FeedParser {
                 isRss(ns) && p.name == "link" -> link = p.readText().ifBlank { null }
                 isRss(ns) && p.name == "description" -> description = p.readText()
                 isRss(ns) && p.name == "image" -> rssImage = parseRssImage(p)
-                isRss(ns) && p.name == "item" -> parseItem(p)?.let { episodes += it }
+                isRss(ns) && p.name == "item" -> {
+                    parseItem(p)?.let { episodes += it }
+                    if (++items >= maxItems) break
+                }
                 ns == Ns.ITUNES && p.name == "author" -> author = p.readText()
                 ns == Ns.ITUNES && p.name == "summary" -> summary = p.readText()
                 ns == Ns.ITUNES && p.name == "image" -> {
@@ -130,6 +145,7 @@ class FeedParser {
                 }
                 ns == Ns.ITUNES && p.name == "owner" -> owner = parseOwnerName(p)
                 ns == Ns.ITUNES && p.name == "new-feed-url" -> newFeedUrl = p.readText().ifBlank { null }
+                Ns.isPodcastIndex(ns) && p.name == "podroll" -> recommendations = parsePodroll(p)
                 ns == Ns.ITUNES && p.name == "block" -> unlisted = p.readText().equals("yes", ignoreCase = true)
                 else -> p.skip()
             }
@@ -144,7 +160,29 @@ class FeedParser {
             newFeedUrl = newFeedUrl,
             episodes = episodes,
             unlisted = unlisted,
+            recommendations = recommendations,
         )
+    }
+
+    private fun parsePodroll(p: XmlPullParser): List<RecommendedFeed> {
+        val out = ArrayList<RecommendedFeed>()
+        val depth = p.depth
+        while (true) {
+            val e = p.next()
+            if (e == XmlPullParser.END_DOCUMENT) break
+            if (e == XmlPullParser.END_TAG && p.depth == depth) break
+            if (e != XmlPullParser.START_TAG) continue
+            if (p.name == "remoteItem") {
+                // Without an address only a guid is left, which takes a third-party index to look up.
+                val url = p.attr("feedUrl")?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                val medium = p.attr("medium")
+                if (url != null && (medium == null || medium == "podcast")) {
+                    out += RecommendedFeed(url, p.attr("title")?.trim()?.ifBlank { null })
+                }
+            }
+            p.skip()
+        }
+        return out.distinctBy { it.feedUrl }.take(MAX_RECOMMENDATIONS)
     }
 
     private fun parseRssImage(p: XmlPullParser): String? {
@@ -274,6 +312,7 @@ class FeedParser {
         var subtitle = ""
         var icon: String? = null
         var link: String? = null
+        var items = 0
         val episodes = ArrayList<ParsedEpisode>()
         val depth = p.depth
         while (true) {
@@ -290,7 +329,10 @@ class FeedParser {
                     if (p.attr("rel") == null || p.attr("rel") == "alternate") link = p.attr("href")
                     p.skip()
                 }
-                "entry" -> parseAtomEntry(p)?.let { episodes += it }
+                "entry" -> {
+                    parseAtomEntry(p)?.let { episodes += it }
+                    if (++items >= maxItems) break
+                }
                 else -> p.skip()
             }
         }

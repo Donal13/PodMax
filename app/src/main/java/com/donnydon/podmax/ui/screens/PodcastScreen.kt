@@ -28,10 +28,12 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Recommend
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -67,18 +69,26 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.donnydon.podmax.AppContainer
 import com.donnydon.podmax.data.FeedProblem
+import com.donnydon.podmax.data.PodcastRepository
 import com.donnydon.podmax.data.db.PodcastEntity
 import com.donnydon.podmax.data.db.isPrivate
+import com.donnydon.podmax.data.feed.Recommendations
 import com.donnydon.podmax.data.feedProblem
 import com.donnydon.podmax.data.net.FeedLogin
 import com.donnydon.podmax.data.net.HttpStatusException
 import com.donnydon.podmax.data.net.PrivateFeeds
+import com.donnydon.podmax.data.search.DirectoryPodcast
 import com.donnydon.podmax.ui.Format
 import com.donnydon.podmax.ui.LocalActions
 import com.donnydon.podmax.ui.LocalContainer
 import com.donnydon.podmax.ui.LocalNav
+import com.donnydon.podmax.ui.Routes
 import com.donnydon.podmax.ui.ShowNotes
 import com.donnydon.podmax.ui.components.EmptyState
 import com.donnydon.podmax.ui.components.EpisodeRow
@@ -89,29 +99,69 @@ import kotlin.math.roundToInt
 
 private enum class EpisodeFilter(val label: String) { ALL("All"), UNPLAYED("Unplayed"), DOWNLOADED("Downloaded") }
 
-/** Opens any feed link: shows the podcast (not yet followed) once the feed has loaded. */
-@Composable
-fun PreviewScreen(url: String) {
-    val c = LocalContainer.current
-    var attempt by remember { mutableStateOf(0) }
-    var result by remember { mutableStateOf<Result<Long>?>(null) }
-    var login by remember { mutableStateOf<FeedLogin?>(null) }
-    LaunchedEffect(url, attempt) {
-        result = null
-        result = runCatching { c.repository.loadFeed(url, login) }
+/** An episode to open from a feed that isn't loaded yet, as the directory describes it. */
+data class WantedEpisode(val guid: String, val title: String, val pubDate: Long)
+
+/** Keeps what a link led to, so coming back to it doesn't load it all again. */
+class PreviewViewModel(
+    private val container: AppContainer,
+    private val url: String,
+    private val wanted: WantedEpisode?,
+) : ViewModel() {
+    var result by mutableStateOf<Result<PodcastRepository.Opened>?>(null)
+        private set
+    var episodeId by mutableStateOf<Long?>(null)
+        private set
+    var episodeMissing by mutableStateOf(false)
+    var triedLogin by mutableStateOf(false)
+        private set
+
+    init {
+        load()
     }
-    val r = result
+
+    fun load(login: FeedLogin? = null) {
+        result = null
+        viewModelScope.launch {
+            val opened = runCatching { container.repository.open(url, login) }
+            val podcast = opened.getOrNull() as? PodcastRepository.Opened.Podcast
+            if (wanted != null && podcast != null) {
+                episodeId = container.db.episodeDao().find(podcast.id, wanted.guid, wanted.title, wanted.pubDate)
+                episodeMissing = episodeId == null
+            }
+            triedLogin = login != null
+            result = opened
+        }
+    }
+}
+
+/**
+ * Opens any link that leads to a podcast and shows it (not yet followed) once its feed has loaded,
+ * or just the [wanted] episode.
+ */
+@Composable
+fun PreviewScreen(url: String, wanted: WantedEpisode? = null) {
+    val c = LocalContainer.current
+    val actions = LocalActions.current
+    val vm: PreviewViewModel = viewModel { PreviewViewModel(c, url, wanted) }
+    LaunchedEffect(vm.episodeMissing) {
+        if (vm.episodeMissing) {
+            actions.message("That episode isn't in the podcast's feed")
+            vm.episodeMissing = false
+        }
+    }
+    val r = vm.result
     when {
         r == null -> ScreenScaffold(title = "Loading…", showBack = true) { padding ->
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
-        r.isSuccess -> PodcastScreen(r.getOrThrow())
+        r.isSuccess -> when (val opened = r.getOrThrow()) {
+            is PodcastRepository.Opened.Podcast -> vm.episodeId?.let { EpisodeScreen(it) } ?: PodcastScreen(opened.id)
+            is PodcastRepository.Opened.Choice -> ChoiceScreen(opened.podcasts)
+        }
         (r.exceptionOrNull() as? HttpStatusException)?.code == 401 ->
             ScreenScaffold(title = "Sign in", showBack = true) { padding ->
-                SignInForm(PrivateFeeds.display(url), failedBefore = login != null, Modifier.padding(padding)) {
-                    login = it
-                    attempt++
-                }
+                SignInForm(PrivateFeeds.display(url), failedBefore = vm.triedLogin, Modifier.padding(padding)) { vm.load(it) }
             }
         else -> ScreenScaffold(title = "Podcast", showBack = true) { padding ->
             EmptyState(
@@ -120,8 +170,19 @@ fun PreviewScreen(url: String) {
                 message = (r.exceptionOrNull()?.message ?: "Unknown error") + "\n\n" + PrivateFeeds.display(url),
                 modifier = Modifier.padding(padding),
             ) {
-                Button(onClick = { attempt++ }) { Text("Try again") }
+                Button(onClick = { vm.load() }) { Text("Try again") }
             }
+        }
+    }
+}
+
+/** The podcasts found on a website that has more than one. */
+@Composable
+private fun ChoiceScreen(podcasts: List<DirectoryPodcast>) {
+    val follow = rememberFollowState()
+    ScreenScaffold(title = "Podcasts on this site", showBack = true) { padding ->
+        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+            items(podcasts, key = { it.feedUrl }) { DirectoryRow(it, follow) }
         }
     }
 }
@@ -419,6 +480,15 @@ fun PodcastScreen(podcastId: Long) {
                             maxLines = if (descriptionExpanded) Int.MAX_VALUE else 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.animateContentSize().clickable { descriptionExpanded = !descriptionExpanded },
+                        )
+                    }
+                    val recommended = remember(p.recommendations) { Recommendations.decode(p.recommendations).size }
+                    if (recommended > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        AssistChip(
+                            onClick = { nav.navigate(Routes.recommended(p.id)) },
+                            label = { Text("Podcasts they recommend · $recommended") },
+                            leadingIcon = { Icon(Icons.Filled.Recommend, null, Modifier.size(18.dp)) },
                         )
                     }
                     if (refreshing) {

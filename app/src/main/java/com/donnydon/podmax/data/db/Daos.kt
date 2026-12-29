@@ -131,6 +131,16 @@ interface EpisodeDao {
     )
     suspend fun queue(): List<EpisodeItem>
 
+    /**
+     * Finds an episode from Apple's directory. For many shows Apple has its own guid instead of the
+     * feed's, so failing that it's the episode with the same title, published closest to [pubDate].
+     */
+    @Query(
+        "SELECT id FROM episodes WHERE podcastId = :podcastId AND (guid = :guid OR title = :title) " +
+            "ORDER BY guid = :guid DESC, ABS(pubDate - :pubDate) LIMIT 1"
+    )
+    suspend fun find(podcastId: Long, guid: String, title: String, pubDate: Long): Long?
+
     @Query("SELECT * FROM episodes WHERE podcastId = :podcastId")
     suspend fun allForPodcast(podcastId: Long): List<EpisodeEntity>
 

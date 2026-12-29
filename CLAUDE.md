@@ -3,7 +3,7 @@
 Private, Android-only podcast player (Kotlin, Jetpack Compose, Media3). The owner wants **no tracking, no ads, no AI features (no transcripts, summaries, or "smart" anything)**. Don't add analytics, crash reporting, Firebase, or any third-party SDK that phones home.
 
 ## Layout
-- `data/` — Room (`db/`), DataStore settings, feed + OPML parsing (`feed/`), Apple directory search (`search/`), OkHttp client with https-upgrade and tracking-prefix stripping (`net/`), `PodcastRepository` (subscribe/refresh/queue).
+- `data/` — Room (`db/`), DataStore settings, feed + OPML parsing (`feed/`), Apple directory search and charts, feed finding from websites (`search/`), OkHttp client with https-upgrade and tracking-prefix stripping (`net/`), `PodcastRepository` (subscribe/refresh/queue).
 - `playback/` — `PlaybackService` (MediaLibraryService: notification, lock screen, headset keys, Android Auto, resumption), `PodPlayer` (ForwardingPlayer for skip durations), `SleepTimer`, `PlayerConnection` (UI's MediaController), `NowPlaying` (in-process state for widgets/UI).
 - `download/` — WorkManager `DownloadWorker` (Range-resume, cancel-safe DB updates), `DownloadLimits` (which automatic downloads to remove).
 - `work/` — `RefreshWorker` (periodic feed refresh) and notifications.
@@ -18,13 +18,17 @@ Private, Android-only podcast player (Kotlin, Jetpack Compose, Media3). The owne
 - Private hosts sign audio links that expire. On 401/403/404/410 the download worker and `PlaybackService` ask `PodcastRepository.freshAudioUrl`, which refetches the feed *without* an etag (at most once a minute per feed).
 - Feed logins go through `FeedLoginInterceptor`, a network interceptor, so each redirect hop is checked: https and the feed's own host only.
 - Automatic clean-up (`DownloadLimits`) only touches episodes with `autoDownloaded = 1` that aren't starred, started, playing or queued, and runs after a download finishes, never before.
+- Discovery stays free of algorithms: charts and search come from Apple, recommendations only from the podcast's own `podcast:podroll`. Podrolls rarely include names, so `RecommendedViewModel` reads each recommended feed (`PodcastRepository.peek`), and only when the listener opens the list.
+- `PodcastRepository.open` takes any address (feed, Apple Podcasts link, website). A website feed below the page's own path wins; several candidates become a choice instead of a guess.
+- Apple's `episodeGuid` is often Apple's own id, not the feed's guid. `EpisodeDao.find` falls back to the same title with the closest date.
+- Newly parsed feed fields need the etags cleared in the migration (`PodDatabase.RefetchFeeds`), or unchanged feeds answer 304 and never fill them in.
 - Widget `SizeMode.Responsive` buckets: the launcher picks the bucket *closest* (not largest) to the real size, so each layout has narrow and wide buckets.
 
 ## Toolchain pins
 AGP 8.13.2 / Kotlin 2.3.21 / KSP 2.3.10 / Compose BOM 2026.06.01 / Media3 1.10.1 / OkHttp 4.12 (what Coil 3.5 uses). Newer AndroidX lines (lifecycle 2.11+) need AGP 9 + compileSdk 37 — upgrade deliberately.
 
 ## Build & test
-- `./gradlew :app:testDebugUnitTest` — parser/OPML/tracking tests (kxml2 provides XmlPullParser on the JVM).
+- `./gradlew :app:testDebugUnitTest` — parser/directory/OPML/tracking tests (kxml2 and org.json stand in for Android's classes on the JVM).
 - Release signing: `keystore.properties` + `podmax-release.jks` (gitignored; owner must keep backups).
-- Room is at schema version 2 with exported schemas in `app/schemas/`; any entity change needs a version bump **and a migration** (users' libraries must survive updates). Added columns can use an `AutoMigration` with `@ColumnInfo(defaultValue = …)`.
+- Room is at schema version 3 with exported schemas in `app/schemas/`; any entity change needs a version bump **and a migration** (users' libraries must survive updates). Added columns can use an `AutoMigration` with `@ColumnInfo(defaultValue = …)`.
 - Emulator: AVD `podmax_api36`. The headless emulator binary segfaults on this machine; run `emulator -avd podmax_api36 -qt-hide-window -no-audio -no-snapshot-save` instead.

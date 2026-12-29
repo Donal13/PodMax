@@ -124,7 +124,7 @@ fun LibraryScreen() {
                 IconButton(onClick = { overflow = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
                     DropdownMenuItem(
-                        text = { Text("Add podcast by URL") },
+                        text = { Text("Add podcast by link") },
                         leadingIcon = { Icon(Icons.Filled.Link, null) },
                         onClick = { overflow = false; addDialog = true },
                     )
@@ -153,10 +153,10 @@ fun LibraryScreen() {
                 list.isEmpty() -> EmptyState(
                     icon = Icons.Filled.Podcasts,
                     title = "No podcasts yet",
-                    message = "Search for shows in Discover, paste an RSS link, or import an OPML file from another app.",
+                    message = "Search for shows in Discover, paste a link, or import an OPML file from another app.",
                 ) {
                     Button(onClick = { (nav as NavHostController).navigateToTab(Routes.DISCOVER) }) { Text("Find podcasts") }
-                    TextButton(onClick = { addDialog = true }) { Text("Add by RSS link") }
+                    TextButton(onClick = { addDialog = true }) { Text("Add by link") }
                 }
                 else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 104.dp),
@@ -235,11 +235,11 @@ fun AddFeedDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
     var url by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add podcast by URL") },
+        title = { Text("Add podcast by link") },
         text = {
             Column {
                 Text(
-                    "Paste the podcast's RSS feed address, or the address of its website.",
+                    "Paste the podcast's RSS link, its website, or a link from Apple Podcasts.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -253,7 +253,7 @@ fun AddFeedDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
                     value = url,
                     onValueChange = { url = it },
                     singleLine = true,
-                    placeholder = { Text("https://example.com/feed.xml") },
+                    placeholder = { Text("https://…") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { if (url.isNotBlank()) onAdd(url.trim()) }),
                     modifier = Modifier.fillMaxWidth(),

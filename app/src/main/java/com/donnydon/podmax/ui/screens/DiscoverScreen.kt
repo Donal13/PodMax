@@ -4,23 +4,30 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FileOpen
@@ -28,6 +35,9 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,19 +54,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.donnydon.podmax.AppContainer
+import com.donnydon.podmax.data.search.Category
+import com.donnydon.podmax.data.search.Countries
+import com.donnydon.podmax.data.search.DirectoryEpisode
 import com.donnydon.podmax.data.search.DirectoryPodcast
-import com.donnydon.podmax.data.search.PodcastDirectory
 import com.donnydon.podmax.ui.EpisodeActions
+import com.donnydon.podmax.ui.Format
 import com.donnydon.podmax.ui.LocalActions
 import com.donnydon.podmax.ui.LocalContainer
 import com.donnydon.podmax.ui.LocalNav
@@ -64,77 +77,20 @@ import com.donnydon.podmax.ui.Routes
 import com.donnydon.podmax.ui.components.EmptyState
 import com.donnydon.podmax.ui.components.PodcastArt
 import com.donnydon.podmax.ui.components.ScreenScaffold
-import com.donnydon.podmax.ui.components.SectionHeader
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.util.Locale
-
-class DiscoverViewModel(private val directory: PodcastDirectory) : ViewModel() {
-    var query by mutableStateOf("")
-    var results by mutableStateOf<List<DirectoryPodcast>?>(null)
-        private set
-    var searching by mutableStateOf(false)
-        private set
-    var searchError by mutableStateOf<String?>(null)
-        private set
-    var top by mutableStateOf<List<DirectoryPodcast>?>(null)
-        private set
-    var topError by mutableStateOf(false)
-        private set
-    private var job: Job? = null
-
-    init {
-        loadTop()
-    }
-
-    fun loadTop() {
-        topError = false
-        viewModelScope.launch {
-            runCatching { directory.top() }
-                .onSuccess { top = it }
-                .onFailure {
-                    android.util.Log.w("Discover", "Charts failed", it)
-                    topError = true
-                }
-        }
-    }
-
-    fun search() {
-        val q = query.trim()
-        if (q.isEmpty()) return
-        job?.cancel()
-        job = viewModelScope.launch {
-            searching = true
-            searchError = null
-            runCatching { directory.search(q) }
-                .onSuccess { results = it }
-                .onFailure { searchError = "Search failed. Check your connection and try again." }
-            searching = false
-        }
-    }
-
-    fun clear() {
-        job?.cancel()
-        query = ""
-        results = null
-        searchError = null
-        searching = false
-    }
-}
+import java.text.Collator
 
 @Composable
 fun DiscoverScreen() {
     val c = LocalContainer.current
     val nav = LocalNav.current
-    val actions = LocalActions.current
-    val vm: DiscoverViewModel = viewModel { DiscoverViewModel(c.directory) }
+    val vm: DiscoverViewModel = viewModel { DiscoverViewModel(c.directory, c.settings) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val subscribedFlow = remember { c.db.podcastDao().observeSubscribedFeedUrls() }
-    val subscribed by subscribedFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val busy = remember { mutableStateMapOf<String, Boolean>() }
     var addDialog by remember { mutableStateOf(false) }
+    var countryDialog by remember { mutableStateOf(false) }
     val importOpml = rememberOpmlImport()
+    val follow = rememberFollowState()
 
     ScreenScaffold(title = "Discover") { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
@@ -142,10 +98,10 @@ fun DiscoverScreen() {
                 OutlinedTextField(
                     value = vm.query,
                     onValueChange = { vm.query = it },
-                    placeholder = { Text("Search podcasts") },
+                    placeholder = { Text("Search podcasts and episodes") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
                     trailingIcon = {
-                        if (vm.query.isNotEmpty()) {
+                        if (vm.query.isNotEmpty() || vm.searched != null) {
                             IconButton(onClick = { vm.clear() }) { Icon(Icons.Filled.Clear, "Clear") }
                         }
                     },
@@ -159,91 +115,83 @@ fun DiscoverScreen() {
                     }),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 )
-                Row(
-                    Modifier.padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AssistChip(
-                        onClick = { addDialog = true },
-                        label = { Text("Add by RSS link") },
-                        leadingIcon = { Icon(Icons.Filled.Link, null, Modifier.size(18.dp)) },
-                    )
-                    AssistChip(
-                        onClick = importOpml,
-                        label = { Text("Import OPML") },
-                        leadingIcon = { Icon(Icons.Filled.FileOpen, null, Modifier.size(18.dp)) },
-                    )
-                }
             }
 
-            val results = vm.results
-            when {
-                vm.searching -> item(key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-                vm.searchError != null -> item(key = "error") {
-                    Text(
-                        vm.searchError.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-                results != null -> {
-                    if (results.isEmpty()) {
-                        item(key = "none") {
-                            EmptyState(
-                                icon = Icons.Filled.SearchOff,
-                                title = "No podcasts found",
-                                message = "Try other words, or add the show directly with its RSS link.",
-                                modifier = Modifier.padding(top = 24.dp),
-                            )
-                        }
-                    } else {
-                        item(key = "results-header") { SectionHeader("Results") }
-                        items(results, key = { "r-" + it.feedUrl }) { p ->
-                            DirectoryRow(p, p.feedUrl in subscribed, busy[p.feedUrl] == true,
-                                onOpen = { nav.navigate(Routes.preview(p.feedUrl)) },
-                                onSubscribe = { quickSubscribe(c, actions, p, busy) })
+            if (vm.searched != null) {
+                item(key = "kinds") {
+                    ChipRow {
+                        SearchKind.entries.forEach { kind ->
+                            FilterChip(selected = vm.kind == kind, onClick = { vm.show(kind) }, label = { Text(kind.label) })
                         }
                     }
                 }
-                else -> {
-                    item(key = "top-header") {
-                        SectionHeader("Top podcasts · " + Locale("", PodcastDirectory.defaultCountry().uppercase()).displayCountry)
+                item(key = "results-header") { CountryHeader("Results", vm.country) { countryDialog = true } }
+                when (vm.kind) {
+                    SearchKind.PODCASTS -> loadable(
+                        vm.podcasts,
+                        failed = "Search failed. Check your connection and try again.",
+                        onRetry = { vm.retry() },
+                        empty = "Try other words, or add the show directly with its link.",
+                    ) { results ->
+                        items(results, key = { "r-" + it.feedUrl }) { p -> DirectoryRow(p, follow) }
                     }
-                    val top = vm.top
-                    when {
-                        vm.topError -> item(key = "top-error") {
-                            Column(Modifier.padding(horizontal = 16.dp)) {
-                                Text(
-                                    "Couldn't load the charts.",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                TextButton(onClick = { vm.loadTop() }) { Text("Try again") }
-                            }
-                        }
-                        top == null -> item(key = "top-loading") {
-                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
-                            }
-                        }
-                        else -> items(top, key = { "t-" + it.feedUrl }) { p ->
-                            DirectoryRow(p, p.feedUrl in subscribed, busy[p.feedUrl] == true,
-                                onOpen = { nav.navigate(Routes.preview(p.feedUrl)) },
-                                onSubscribe = { quickSubscribe(c, actions, p, busy) })
+                    SearchKind.EPISODES -> loadable(
+                        vm.episodes,
+                        failed = "Search failed. Check your connection and try again.",
+                        onRetry = { vm.retry() },
+                        empty = "Try other words, or search for the podcast instead.",
+                    ) { results ->
+                        items(results, key = { "e-" + it.feedUrl + "\n" + it.guid }) { e ->
+                            EpisodeResultRow(e) { nav.navigate(Routes.preview(e)) }
                         }
                     }
-                    item(key = "privacy") {
-                        Text(
-                            "Search and charts come from Apple's public podcast directory. " +
-                                "No account is used and nothing about you is sent beyond your search words.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
+                }
+            } else {
+                item(key = "add") {
+                    ChipRow {
+                        AssistChip(
+                            onClick = { addDialog = true },
+                            label = { Text("Add by link") },
+                            leadingIcon = { Icon(Icons.Filled.Link, null, Modifier.size(18.dp)) },
+                        )
+                        AssistChip(
+                            onClick = importOpml,
+                            label = { Text("Import OPML") },
+                            leadingIcon = { Icon(Icons.Filled.FileOpen, null, Modifier.size(18.dp)) },
                         )
                     }
+                }
+                item(key = "top-header") {
+                    CountryHeader(vm.category?.let { "Top in ${it.label}" } ?: "Top podcasts", vm.country) { countryDialog = true }
+                }
+                item(key = "categories") {
+                    ChipRow {
+                        FilterChip(selected = vm.category == null, onClick = { vm.choose(null) }, label = { Text("All") })
+                        Category.entries.forEach { category ->
+                            FilterChip(
+                                selected = vm.category == category,
+                                onClick = { vm.choose(category) },
+                                label = { Text(category.label) },
+                            )
+                        }
+                    }
+                }
+                loadable(
+                    vm.chart,
+                    failed = "Couldn't load the charts.",
+                    onRetry = { vm.loadChart() },
+                    empty = "Apple has no chart for this category in ${Countries.name(vm.country)}.",
+                ) { chart ->
+                    items(chart, key = { "t-" + it.feedUrl }) { p -> DirectoryRow(p, follow) }
+                }
+                item(key = "privacy") {
+                    Text(
+                        "Search and charts come from Apple's public podcast directory. No account is used and nothing " +
+                            "about you is sent beyond your search words, the category and the country.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
                 }
             }
         }
@@ -258,6 +206,172 @@ fun DiscoverScreen() {
             },
         )
     }
+    if (countryDialog) {
+        val settings by c.settings.settings.collectAsStateWithLifecycle()
+        CountryDialog(
+            chosen = settings.directoryCountry,
+            onDismiss = { countryDialog = false },
+            onChoose = {
+                countryDialog = false
+                vm.chooseCountry(it)
+            },
+        )
+    }
+}
+
+/** Rows for a list that is being fetched, or what to show instead of it. */
+private fun <T> LazyListScope.loadable(
+    state: Loadable<List<T>>,
+    failed: String,
+    onRetry: () -> Unit,
+    empty: String,
+    rows: LazyListScope.(List<T>) -> Unit,
+) {
+    when (state) {
+        Loadable.Loading -> item(key = "loading") {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+        Loadable.Failed -> item(key = "failed") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(failed, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onRetry) { Text("Try again") }
+            }
+        }
+        is Loadable.Ready -> if (state.value.isEmpty()) {
+            item(key = "none") {
+                EmptyState(
+                    icon = Icons.Filled.SearchOff,
+                    title = "Nothing found",
+                    message = empty,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+            }
+        } else rows(state.value)
+    }
+}
+
+@Composable
+private fun ChipRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun CountryHeader(title: String, country: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        TextButton(onClick = onClick) {
+            Text(Countries.name(country), maxLines = 1)
+            Icon(Icons.Filled.ArrowDropDown, "Change country")
+        }
+    }
+}
+
+@Composable
+private fun CountryDialog(chosen: String?, onDismiss: () -> Unit, onChoose: (String?) -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    val countries = remember { Countries.all.map { it to Countries.name(it) }.sortedWith(compareBy(Collator.getInstance()) { it.second }) }
+    val shown = countries.filter { it.second.contains(filter.trim(), ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Charts and search from") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = filter,
+                    onValueChange = { filter = it },
+                    placeholder = { Text("Find a country") },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.height(320.dp)) {
+                    if (filter.isBlank()) item(key = "phone") {
+                        CountryOption("Same as phone (${Countries.name(Countries.resolve(null))})", chosen == null) { onChoose(null) }
+                    }
+                    items(shown, key = { it.first }) { (code, name) ->
+                        CountryOption(name, chosen == code) { onChoose(code) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun CountryOption(name: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(name, Modifier.padding(start = 12.dp))
+    }
+}
+
+@Composable
+private fun EpisodeResultRow(e: DirectoryEpisode, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PodcastArt(e.artworkUrl, 56.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                e.podcastTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(e.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val about = listOfNotNull(
+                Format.date(e.pubDate).ifBlank { null },
+                if (e.durationMs > 0) Format.short(e.durationMs) else null,
+            ).joinToString(" · ")
+            if (about.isNotEmpty()) {
+                Text(
+                    about,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** Which podcasts are followed or being added right now, for [DirectoryRow]. */
+internal class FollowState(
+    val followed: List<String>,
+    val busy: Map<String, Boolean>,
+    val open: (DirectoryPodcast) -> Unit,
+    val follow: (DirectoryPodcast) -> Unit,
+)
+
+@Composable
+internal fun rememberFollowState(): FollowState {
+    val c = LocalContainer.current
+    val nav = LocalNav.current
+    val actions = LocalActions.current
+    val flow = remember { c.db.podcastDao().observeSubscribedFeedUrls() }
+    val followed by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val busy = remember { mutableStateMapOf<String, Boolean>() }
+    return FollowState(
+        followed, busy,
+        open = { nav.navigate(Routes.preview(it.feedUrl)) },
+        follow = { quickSubscribe(c, actions, it, busy) },
+    )
 }
 
 private fun quickSubscribe(
@@ -276,13 +390,11 @@ private fun quickSubscribe(
 }
 
 @Composable
-private fun DirectoryRow(
-    p: DirectoryPodcast,
-    subscribed: Boolean,
-    busy: Boolean,
-    onOpen: () -> Unit,
-    onSubscribe: () -> Unit,
-) {
+internal fun DirectoryRow(p: DirectoryPodcast, state: FollowState) {
+    val subscribed = p.feedUrl in state.followed
+    val busy = state.busy[p.feedUrl] == true
+    val onOpen = { state.open(p) }
+    val onSubscribe = { state.follow(p) }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -291,13 +403,16 @@ private fun DirectoryRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(p.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOfNotNull(p.author.ifBlank { null }, p.genre).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val about = listOfNotNull(p.author.ifBlank { null }, p.genre).joinToString(" · ")
+            if (about.isNotEmpty()) {
+                Text(
+                    about,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         when {
             busy -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
