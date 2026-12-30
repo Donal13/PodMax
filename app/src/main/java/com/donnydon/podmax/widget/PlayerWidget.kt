@@ -8,7 +8,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -42,6 +41,7 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
+import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -58,7 +58,10 @@ class PlayerWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = PlayerWidget()
 }
 
-/** Now-playing widget on top of the cover art: from a single play button up to a card with everything. */
+/**
+ * Now-playing widget: the text on the cover, the controls on its main color. From a single play
+ * button up to a card with everything.
+ */
 class PlayerWidget : GlanceAppWidget() {
 
     override val sizeMode = SizeMode.Exact
@@ -125,214 +128,160 @@ private class PlayerWidgetState(
 ) {
     val canSkip get() = item != null && !isSuggestion
     val progress get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val shade get() = cover?.shade ?: WidgetCover.NO_COVER_SHADE
-}
-
-/** How the widget is laid out at a size in dp. Everything but [BUTTON] has all the controls. */
-internal enum class PlayerWidgetLayout {
-    /** The cover with a play button on it. */
-    BUTTON,
-
-    /** Text with the controls next to it. */
-    ROW,
-
-    /** Text with the controls below it: one row high, but on a home screen with tall rows. */
-    STACK,
-
-    /** The cover in full view, with the text and controls at the bottom. */
-    CARD;
-
-    companion object {
-        fun of(width: Float, height: Float): PlayerWidgetLayout = when {
-            width < 132 -> BUTTON
-            height >= 130 -> CARD
-            height >= 88 && width < 300 -> STACK
-            else -> ROW
-        }
-    }
+    /** For icons on white. */
+    val shade get() = Color(cover?.shade ?: WidgetCover.OWN_SHADE)
 }
 
 @Composable
 private fun PlayerWidgetContent(state: PlayerWidgetState) {
     val context = LocalContext.current
     val size = LocalSize.current
-    val layout = PlayerWidgetLayout.of(size.width.value, size.height.value)
+    val width = size.width.value
+    val height = size.height.value
+    val fontScale = context.resources.configuration.fontScale
+    val plan = state.item?.let {
+        PlayerWidgetPlan(width, height, fontScale, it.episode.title, state.canSkip, hasNext = state.next != null && !state.isSuggestion)
+    }
+    val background = remember(state.cover, size, plan?.pictureWidth, plan?.pictureHeight, plan?.textTop) {
+        WidgetCover.draw(context, state.cover, plan, width, height)
+    }
     val open = if (state.item != null) WidgetCommands.openPlayerIntent(context) else WidgetCommands.openAppIntent(context)
 
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
             .appWidgetBackground()
-            .cornerRadius(20.dp)
-            .background(ColorProvider(state.shade))
+            .cornerRadius(WidgetCover.CORNER_DP.dp)
             .clickable(actionStartActivity(open)),
+        contentAlignment = Alignment.Center,
     ) {
-        CoverBackground(state, layout)
-        when (layout) {
-            PlayerWidgetLayout.BUTTON -> ButtonLayout(state)
-            PlayerWidgetLayout.ROW -> RowLayout(state, size.width, size.height)
-            PlayerWidgetLayout.STACK -> StackLayout(state, size.height)
-            PlayerWidgetLayout.CARD -> CardLayout(state, size.width, size.height)
-        }
-    }
-}
-
-/** The cover, darkened just enough (more for a bright one) to read white text on it. */
-@Composable
-private fun CoverBackground(state: PlayerWidgetState, layout: PlayerWidgetLayout) {
-    val cover = state.cover
-    if (cover == null) {
-        Box(GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.widget_no_cover))) {}
-        if (layout == PlayerWidgetLayout.CARD || layout == PlayerWidgetLayout.BUTTON && state.item == null) {
-            Box(modifier = GlanceModifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.TopCenter) {
-                Icon(R.drawable.ic_widget_podcast, 32.dp, Color.White)
-            }
-        }
-        return
-    }
-    val small = layout == PlayerWidgetLayout.ROW || layout == PlayerWidgetLayout.STACK
-    Image(
-        provider = ImageProvider(if (small) cover.blurred else cover.bitmap),
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = GlanceModifier.fillMaxSize(),
-    )
-    val dim = when (layout) {
-        PlayerWidgetLayout.BUTTON -> 0f
-        PlayerWidgetLayout.CARD -> 0.15f * cover.brightness
-        else -> 0.4f + 0.36f * cover.brightness
-    }
-    if (dim > 0f) Box(GlanceModifier.fillMaxSize().background(ColorProvider(cover.shade.copy(alpha = dim)))) {}
-    if (layout == PlayerWidgetLayout.CARD) {
         Image(
-            provider = ImageProvider(R.drawable.widget_cover_fade),
+            provider = ImageProvider(background),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
-            colorFilter = ColorFilter.tint(ColorProvider(cover.shade)),
             modifier = GlanceModifier.fillMaxSize(),
         )
-    }
-}
-
-@Composable
-private fun ButtonLayout(state: PlayerWidgetState) {
-    if (state.item == null) return
-    Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) { PlayButton(state, 44.dp) }
-}
-
-@Composable
-private fun RowLayout(state: PlayerWidgetState, width: Dp, height: Dp) {
-    Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Row(
-            modifier = GlanceModifier.fillMaxSize().padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (width >= 200.dp || state.item == null) {
-                // With little room, the whole title is worth more than the podcast's name.
-                val narrow = width < 270.dp && state.item != null
-                Column(GlanceModifier.defaultWeight().padding(start = 8.dp, end = 4.dp)) {
-                    Title(state, if (narrow) 13.sp else 14.sp, maxLines = if (narrow || height >= 72.dp) 2 else 1)
-                    if (!narrow) Details(state, withTimeLeft = width >= 320.dp)
-                }
-            }
-            Controls(state, buttonSize = 40.dp, playSize = 42.dp)
+        when (plan?.layout) {
+            null -> NothingPlaying(PlayerWidgetLayout.of(width, height))
+            PlayerWidgetLayout.BUTTON -> PlayButton(state, plan.play.dp)
+            PlayerWidgetLayout.ROW -> RowLayout(state, plan)
+            PlayerWidgetLayout.STACK -> StackLayout(state, plan)
+            PlayerWidgetLayout.CARD -> CardLayout(state, plan)
         }
-        ProgressLine(state, height)
     }
 }
 
 @Composable
-private fun StackLayout(state: PlayerWidgetState, height: Dp) {
-    Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Column(
-            modifier = GlanceModifier.fillMaxSize().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Title(state, 14.sp, maxLines = 1, align = TextAlign.Center)
-            if (height >= 100.dp || state.item == null) Details(state, withTimeLeft = false, align = TextAlign.Center)
-            if (state.item != null) {
-                Spacer(GlanceModifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Controls(state, buttonSize = 44.dp, playSize = 42.dp, gap = 8.dp)
-                }
-            }
-        }
-        ProgressLine(state, height)
-    }
-}
-
-@Composable
-private fun CardLayout(state: PlayerWidgetState, width: Dp, height: Dp) {
+private fun NothingPlaying(layout: PlayerWidgetLayout) {
     val context = LocalContext.current
-    val item = state.item
-    val wide = width >= 260.dp
-    val timeLeft = timeLeft(context, state)
-    Column(
-        modifier = GlanceModifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Title(state, if (wide) 16.sp else 14.sp, maxLines = if (height >= 165.dp) 2 else 1)
-        Details(state, withTimeLeft = !wide, withDate = wide)
-        if (item == null) {
-            Spacer(GlanceModifier.height(8.dp))
-            return@Column
+    Column(GlanceModifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (layout == PlayerWidgetLayout.BUTTON || layout == PlayerWidgetLayout.CARD) {
+            Icon(R.drawable.ic_widget_podcast, 32.dp, Color.White, context.getString(R.string.widget_nothing_playing))
         }
-        Spacer(GlanceModifier.height(8.dp))
-        LinearProgressIndicator(
-            progress = state.progress,
-            modifier = GlanceModifier.fillMaxWidth().height(4.dp),
-            color = ColorProvider(Color.White),
-            backgroundColor = ColorProvider(TRACK),
-        )
-        Spacer(GlanceModifier.height(4.dp))
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+        if (layout != PlayerWidgetLayout.BUTTON) {
+            Title(context.getString(R.string.widget_nothing_playing), size = 15, maxLines = 1)
+            SmallText(context.getString(R.string.widget_nothing_playing_hint))
+        }
+    }
+}
+
+/** The text with the controls next to it. */
+@Composable
+private fun RowLayout(state: PlayerWidgetState, plan: PlayerWidgetPlan) {
+    val wide = LocalSize.current.width.value >= PlayerWidgetPlan.WIDE_ROW
+    Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        Column(GlanceModifier.width(plan.pictureWidth.dp).padding(start = 14.dp, end = 4.dp)) {
+            if (plan.showText) {
+                Title(state, plan)
+                if (plan.showDetails) SmallText(details(state, withTimeLeft = wide))
+            }
+        }
+        Spacer(GlanceModifier.width(plan.panelSide.dp))
+        Controls(state, plan)
+    }
+    ProgressLine(state)
+}
+
+/** The text with the controls below it. */
+@Composable
+private fun StackLayout(state: PlayerWidgetState, plan: PlayerWidgetPlan) {
+    Column(modifier = GlanceModifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth().height(plan.pictureHeight.dp).padding(horizontal = PlayerWidgetPlan.SIDE.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (wide) {
-                val played = if (state.positionMs > 0) Format.short(state.positionMs) else ""
-                SmallText(played, GlanceModifier.defaultWeight())
-            }
-            Controls(state, buttonSize = 48.dp, playSize = 46.dp, gap = if (wide) 10.dp else 2.dp)
-            if (wide) SmallText(timeLeft, GlanceModifier.defaultWeight(), TextAlign.End)
+            Title(state, plan, TextAlign.Center)
+            if (plan.showDetails) SmallText(details(state, withTimeLeft = false), align = TextAlign.Center)
         }
-        if (height >= 230.dp && state.next != null && !state.isSuggestion) {
-            Spacer(GlanceModifier.height(4.dp))
-            SmallText(
-                context.getString(R.string.widget_up_next, state.next.episode.title),
-                GlanceModifier.fillMaxWidth().padding(bottom = 4.dp),
-                if (wide) TextAlign.Center else TextAlign.Start,
-            )
+        Spacer(GlanceModifier.height(2.dp))
+        Controls(state, plan)
+    }
+    ProgressLine(state)
+}
+
+/** The text at the bottom of the cover, with everything else below it. */
+@Composable
+private fun CardLayout(state: PlayerWidgetState, plan: PlayerWidgetPlan) {
+    val context = LocalContext.current
+    Column(modifier = GlanceModifier.fillMaxSize()) {
+        Column(
+            modifier = GlanceModifier.fillMaxWidth().height(plan.pictureHeight.dp)
+                .padding(horizontal = PlayerWidgetPlan.SIDE.dp).padding(bottom = PlayerWidgetPlan.TEXT_BOTTOM.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Title(state, plan)
+            if (plan.showDetails) SmallText(details(state, withTimeLeft = !plan.showTimes, withDate = plan.showTimes))
+        }
+        Column(GlanceModifier.fillMaxWidth().padding(horizontal = PlayerWidgetPlan.SIDE.dp)) {
+            Box(GlanceModifier.fillMaxWidth().height(PlayerWidgetPlan.BAR.dp).padding(top = 6.dp)) { Progress(state, 4.dp) }
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (plan.showTimes) {
+                    val played = if (state.positionMs > 0) Format.short(state.positionMs) else ""
+                    SmallText(played, GlanceModifier.defaultWeight())
+                }
+                Controls(state, plan)
+                if (plan.showTimes) SmallText(timeLeft(context, state), GlanceModifier.defaultWeight(), TextAlign.End)
+            }
+            if (plan.showNext && state.next != null) {
+                SmallText(
+                    context.getString(R.string.widget_up_next, state.next.episode.title),
+                    GlanceModifier.fillMaxWidth().padding(top = PlayerWidgetPlan.NEXT_TOP.dp),
+                    if (plan.showTimes) TextAlign.Center else TextAlign.Start,
+                )
+            }
         }
     }
 }
 
 /** Skip back, play/pause and skip forward. There is nothing to skip in before an episode was started. */
 @Composable
-private fun Controls(state: PlayerWidgetState, buttonSize: Dp, playSize: Dp, gap: Dp = 0.dp) {
-    if (state.item == null) return
+private fun Controls(state: PlayerWidgetState, plan: PlayerWidgetPlan) {
     val context = LocalContext.current
-    if (state.canSkip) {
-        SkipButton(
-            WidgetIcons.skipBack(state.skipBackSec),
-            context.getString(R.string.skip_back_seconds, state.skipBackSec),
-            actionRunCallback<SkipBackAction>(),
-            buttonSize,
-        )
-        Spacer(GlanceModifier.size(gap))
-    }
-    PlayButton(state, playSize)
-    if (state.canSkip) {
-        Spacer(GlanceModifier.size(gap))
-        SkipButton(
-            WidgetIcons.skipForward(state.skipForwardSec),
-            context.getString(R.string.skip_forward_seconds, state.skipForwardSec),
-            actionRunCallback<SkipForwardAction>(),
-            buttonSize,
-        )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (state.canSkip) {
+            SkipButton(
+                WidgetIcons.skipBack(state.skipBackSec),
+                context.getString(R.string.skip_back_seconds, state.skipBackSec),
+                actionRunCallback<SkipBackAction>(),
+                plan.button.dp,
+            )
+            Spacer(GlanceModifier.width(plan.gap.dp))
+        }
+        PlayButton(state, plan.play.dp)
+        if (state.canSkip) {
+            Spacer(GlanceModifier.width(plan.gap.dp))
+            SkipButton(
+                WidgetIcons.skipForward(state.skipForwardSec),
+                context.getString(R.string.skip_forward_seconds, state.skipForwardSec),
+                actionRunCallback<SkipForwardAction>(),
+                plan.button.dp,
+            )
+        }
     }
 }
 
@@ -347,7 +296,7 @@ private fun PlayButton(state: PlayerWidgetState, size: Dp) {
             .clickable(actionRunCallback<PlayPauseAction>()),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play, 26.dp, state.shade, label)
+        Icon(if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play, size * 0.58f, state.shade, label)
     }
 }
 
@@ -357,7 +306,7 @@ private fun SkipButton(icon: Int, label: String, action: Action, size: Dp) {
         modifier = GlanceModifier.size(size).cornerRadius(size / 2).clickable(action),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, 28.dp, Color.White, label)
+        Icon(icon, minOf(size, 28.dp), Color.White, label)
     }
 }
 
@@ -371,59 +320,59 @@ private fun Icon(icon: Int, size: Dp, color: Color, label: String? = null) {
     )
 }
 
+@Composable
+private fun Progress(state: PlayerWidgetState, height: Dp) = LinearProgressIndicator(
+    progress = state.progress,
+    modifier = GlanceModifier.fillMaxWidth().height(height),
+    color = ColorProvider(Color.White),
+    backgroundColor = ColorProvider(TRACK),
+)
+
 /** Progress just above the bottom edge, for layouts without room for a bar of its own. */
 @Composable
-private fun ProgressLine(state: PlayerWidgetState, height: Dp) {
+private fun ProgressLine(state: PlayerWidgetState) {
     if (state.progress <= 0f) return
-    Box(GlanceModifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = if (height >= 88.dp) 6.dp else 3.dp)) {
-        LinearProgressIndicator(
-            progress = state.progress,
-            modifier = GlanceModifier.fillMaxWidth().height(3.dp),
-            color = ColorProvider(Color.White),
-            backgroundColor = ColorProvider(TRACK),
-        )
-    }
+    val low = LocalSize.current.height < 88.dp
+    Box(
+        modifier = GlanceModifier.fillMaxSize().padding(horizontal = 22.dp).padding(bottom = if (low) 3.dp else 6.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) { Progress(state, 3.dp) }
 }
 
 @Composable
-private fun Title(state: PlayerWidgetState, size: TextUnit, maxLines: Int, align: TextAlign = TextAlign.Start) {
+private fun Title(state: PlayerWidgetState, plan: PlayerWidgetPlan, align: TextAlign = TextAlign.Start) =
+    Title(state.item?.episode?.title.orEmpty(), plan.titleSize, plan.titleLines, align)
+
+@Composable
+private fun Title(text: String, size: Int, maxLines: Int, align: TextAlign = TextAlign.Start) {
     Text(
-        text = state.item?.episode?.title ?: LocalContext.current.getString(R.string.widget_nothing_playing),
+        text = text,
         maxLines = maxLines,
-        style = TextStyle(color = ColorProvider(Color.White), fontSize = size, fontWeight = FontWeight.Bold, textAlign = align),
+        style = TextStyle(color = ColorProvider(Color.White), fontSize = size.sp, fontWeight = FontWeight.Bold, textAlign = align),
     )
 }
 
-/** The podcast's name, with whatever else there is room for. */
 @Composable
-private fun Details(
-    state: PlayerWidgetState,
-    withTimeLeft: Boolean,
-    withDate: Boolean = false,
-    align: TextAlign = TextAlign.Start,
-) {
-    val context = LocalContext.current
-    val item = state.item
-    val text = when {
-        item == null -> context.getString(R.string.widget_nothing_playing_hint)
-        state.isSuggestion -> context.getString(R.string.widget_up_next, item.podcastTitle)
-        else -> listOf(
-            if (withTimeLeft) timeLeft(context, state) else "",
-            item.podcastTitle,
-            if (withDate) Format.date(item.episode.pubDate) else "",
-        ).filter { it.isNotEmpty() }.joinToString(" · ")
-    }
-    SmallText(text, GlanceModifier, align)
-}
-
-@Composable
-private fun SmallText(text: String, modifier: GlanceModifier, align: TextAlign = TextAlign.Start) {
+private fun SmallText(text: String, modifier: GlanceModifier = GlanceModifier, align: TextAlign = TextAlign.Start) {
     Text(
         text = text,
         maxLines = 1,
         style = TextStyle(color = ColorProvider(SOFT_WHITE), fontSize = 12.sp, textAlign = align),
         modifier = modifier,
     )
+}
+
+/** The podcast's name, with whatever else there is room for. */
+@Composable
+private fun details(state: PlayerWidgetState, withTimeLeft: Boolean, withDate: Boolean = false): String {
+    val context = LocalContext.current
+    val item = state.item ?: return ""
+    if (state.isSuggestion) return context.getString(R.string.widget_up_next, item.podcastTitle)
+    return listOf(
+        if (withTimeLeft) timeLeft(context, state) else "",
+        item.podcastTitle,
+        if (withDate) Format.date(item.episode.pubDate) else "",
+    ).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 private fun timeLeft(context: Context, state: PlayerWidgetState): String {

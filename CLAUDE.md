@@ -7,7 +7,7 @@ Private, Android-only podcast player (Kotlin, Jetpack Compose, Media3). The owne
 - `playback/` — `PlaybackService` (MediaLibraryService: notification, lock screen, headset keys, Android Auto, resumption), `PodPlayer` (ForwardingPlayer for skip durations), `SleepTimer`, `PlayerConnection` (UI's MediaController), `Resume` (where playback picks up, with the rewind after a long pause), `NowPlaying` (in-process state for widgets/UI).
 - `download/` — WorkManager `DownloadWorker` (Range-resume, cancel-safe DB updates), `DownloadLimits` (which automatic downloads to remove).
 - `work/` — `RefreshWorker` (periodic feed refresh) and notifications.
-- `widget/` — Glance widgets (player: on top of the cover art, `PlayerWidgetLayout` picks a layout by size; Up Next list). Actions use a short-lived MediaController; `play()` on an empty player triggers `onPlaybackResumption`.
+- `widget/` — Glance widgets (player: `PlayerWidgetPlan` decides what goes where at a size, `WidgetCover` draws the background; Up Next list). Actions use a short-lived MediaController; `play()` on an empty player triggers `onPlaybackResumption`.
 - `ui/` — Compose screens, `AppUi.kt` (scaffold + nav), `AppLocals.kt` (CompositionLocals + `EpisodeActions`).
 
 ## Design decisions
@@ -29,7 +29,8 @@ Private, Android-only podcast player (Kotlin, Jetpack Compose, Media3). The owne
 - `lastRefreshAt = 0` marks a restored podcast whose feed hasn't been read yet: its first refresh only treats episodes newer than `latestEpisodeAt` as new, or the whole back catalogue would be announced and downloaded.
 - Newly parsed feed fields need the etags cleared in the migration (`PodDatabase.RefetchFeeds`), or unchanged feeds answer 304 and never fill them in.
 - Both widgets use `SizeMode.Exact`: with `Responsive` the launcher picks the bucket *closest* (not largest) to the real size. From two cells wide the player widget has skip back, play and skip forward (only play until the episode has been started).
-- Text on the player widget is white on the cover, darkened with `WidgetCover.shade` (more for a bright cover). One-row layouts use the blurred cover, because most covers have words on them that clash with the title.
+- The player widget looks like AudiMax's (the owner's audiobook app): the sharp cover only behind the text, darkened with `WidgetCover.shade` (more for a bright cover), and the buttons on a panel in the cover's `mainColor` (the player screen uses it too), darkened until white is readable. The owner chose this over a cover behind everything.
+- The widget's background is one picture per size, so the cover and panel always meet and it can have round corners before Android 12.
 - The player widget loads its episode and cover before `provideContent`, or it would flash empty at every update.
 - Widget taps are handled one at a time, so an action must return quickly: `WidgetCommands.run` releases its controller later, in the app's scope.
 

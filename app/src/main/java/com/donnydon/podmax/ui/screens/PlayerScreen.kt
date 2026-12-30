@@ -76,7 +76,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
-import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -93,6 +92,7 @@ import com.donnydon.podmax.ui.LocalNav
 import com.donnydon.podmax.ui.Routes
 import com.donnydon.podmax.ui.components.EmptyState
 import com.donnydon.podmax.ui.components.PodcastArt
+import com.donnydon.podmax.ui.components.mainColor
 import com.donnydon.podmax.ui.components.skipBackIcon
 import com.donnydon.podmax.ui.components.skipForwardIcon
 import com.donnydon.podmax.ui.navigateToTab
@@ -551,7 +551,6 @@ private suspend fun loadAccent(context: Context, url: String): Color? = withCont
         val request = ImageRequest.Builder(context).data(url).size(128).allowHardware(false).build()
         val bitmap = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()
             ?: return@runCatching null
-        val palette = Palette.from(bitmap).generate()
-        (palette.vibrantSwatch ?: palette.dominantSwatch ?: palette.mutedSwatch)?.rgb?.let { Color(it) }
+        mainColor(bitmap)?.let { Color(it) }
     }.getOrNull()
 }

@@ -1,5 +1,6 @@
 package com.donnydon.podmax.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,8 +46,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
 import com.donnydon.podmax.ui.LocalNav
+
+/** The color a cover stands for, on the player screen and the widget. */
+fun mainColor(cover: Bitmap): Int? =
+    Palette.from(cover).generate().let { it.vibrantSwatch ?: it.dominantSwatch }?.rgb
 
 @Composable
 fun PodcastArt(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 10.dp) {
