@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@drawable/widget_preview_bg" android:gravity="center_vertical"
-    android:orientation="horizontal" android:padding="8dp">
-    <ImageView android:layout_width="44dp" android:layout_height="44dp"
-        android:background="@drawable/widget_preview_art" android:padding="8dp"
-        android:src="@drawable/ic_widget_podcast" android:contentDescription="@null" />
+    android:background="@drawable/widget_no_cover" android:gravity="center_vertical"
+    android:orientation="horizontal" android:paddingStart="14dp" android:paddingEnd="8dp">
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
-        android:layout_weight="1" android:orientation="vertical" android:paddingStart="10dp">
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="@string/widget_player_label" android:textColor="#231917" android:textSize="14sp" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="@string/tab_queue" android:textColor="#53433F" android:textSize="12sp" />
+        android:layout_weight="1" android:orientation="vertical">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1"
+            android:text="@string/widget_player_label" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1"
+            android:text="@string/tab_queue" android:textColor="#D9FFFFFF" android:textSize="12sp" />
     </LinearLayout>
-    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:padding="8dp"
-        android:src="@drawable/ic_widget_play" android:tint="#C2410C" android:contentDescription="@null" />
+    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:padding="6dp"
+        android:src="@drawable/media3_icon_skip_back_10" android:tint="#FFFFFF" android:contentDescription="@null" />
+    <ImageView android:layout_width="42dp" android:layout_height="42dp" android:padding="8dp"
+        android:background="@drawable/widget_circle"
+        android:src="@drawable/ic_widget_play" android:tint="#4A1A08" android:contentDescription="@null" />
+    <ImageView android:layout_width="40dp" android:layout_height="40dp" android:padding="6dp"
+        android:src="@drawable/media3_icon_skip_forward_30" android:tint="#FFFFFF" android:contentDescription="@null" />
 </LinearLayout>

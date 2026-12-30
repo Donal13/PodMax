@@ -8,9 +8,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.action.actionParametersOf
@@ -30,6 +32,7 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -146,4 +149,43 @@ private fun QueueContent(queue: List<EpisodeItem>, total: Int, arts: Map<String,
             }
         }
     }
+}
+
+@Composable
+private fun Artwork(art: Bitmap?, modifier: GlanceModifier) {
+    if (art != null) {
+        Image(
+            provider = ImageProvider(art),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        Box(modifier = modifier.background(GlanceTheme.colors.primaryContainer), contentAlignment = Alignment.Center) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_podcast),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer),
+                modifier = GlanceModifier.size(28.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TitleText(text: String, maxLines: Int) {
+    Text(
+        text = text,
+        maxLines = maxLines,
+        style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+    )
+}
+
+@Composable
+private fun SubtitleText(text: String) {
+    Text(
+        text = text,
+        maxLines = 1,
+        style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
+    )
 }

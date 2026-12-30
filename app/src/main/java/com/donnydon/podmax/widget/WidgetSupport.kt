@@ -8,6 +8,8 @@ import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.updateAll
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil3.SingletonImageLoader
@@ -15,6 +17,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.donnydon.podmax.PodMaxApp
 import com.donnydon.podmax.playback.MediaIds
 import com.donnydon.podmax.playback.PlaybackService
 import com.donnydon.podmax.playback.await
@@ -74,19 +77,51 @@ object WidgetArt {
 
 /** Runs commands against the playback service from a widget tap. */
 object WidgetCommands {
-    suspend fun run(context: Context, startsPlayback: Boolean, block: (MediaController) -> Unit) {
+    /** [block] returns whether it started playback. */
+    suspend fun run(context: Context, block: (MediaController) -> Boolean) {
         withContext(Dispatchers.Main) {
             val app = context.applicationContext
             val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
             val controller = MediaController.Builder(app, token).buildAsync().await(app)
+            var startsPlayback = false
             try {
-                block(controller)
-                // Stay bound until the service has had time to load the episode and move itself
-                // to the foreground; unbinding at once could let it stop before that.
-                if (startsPlayback) delay(3_000) else delay(300)
+                startsPlayback = block(controller)
             } finally {
-                controller.release()
+                // Stay bound until the service has had time to load the episode and move itself
+                // to the foreground; unbinding at once could let it stop before that. Not here,
+                // as the next tap on the widget is only handled once this one returns.
+                (app as PodMaxApp).container.scope.launch(Dispatchers.Main) {
+                    delay(if (startsPlayback) 3_000 else 300)
+                    controller.release()
+                }
             }
+        }
+    }
+
+    /**
+     * Skips back or forward. Once the service has shut down there's nothing loaded to skip in, so
+     * then the last episode starts from there, like it does in the app.
+     */
+    suspend fun skip(context: Context, forward: Boolean) {
+        val container = (context.applicationContext as PodMaxApp).container
+        val settings = container.settings.current()
+        val last = settings.lastEpisodeId.takeIf { it > 0 }?.let { container.db.episodeDao().get(it) }
+        run(context) { c ->
+            if (c.mediaItemCount > 0) {
+                if (forward) c.seekForward() else c.seekBack()
+                return@run false
+            }
+            if (last == null) return@run false
+            val target = last.positionMs + (if (forward) settings.skipForwardSec else -settings.skipBackSec) * 1000L
+            val end = if (last.durationMs > 0) last.durationMs - 1000 else Long.MAX_VALUE
+            // The service takes a start at 0 for "where I was".
+            c.setMediaItem(
+                MediaItem.Builder().setMediaId(MediaIds.episode(last.id)).build(),
+                target.coerceAtMost(end).coerceAtLeast(1),
+            )
+            c.prepare()
+            c.play()
+            true
         }
     }
 
@@ -104,38 +139,40 @@ object WidgetCommands {
 
 class PlayPauseAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        WidgetCommands.run(context, startsPlayback = true) { c ->
+        WidgetCommands.run(context) { c ->
             if (c.playWhenReady) c.pause() else {
-                if (c.playbackState == androidx.media3.common.Player.STATE_IDLE && c.mediaItemCount > 0) c.prepare()
+                if (c.playbackState == Player.STATE_IDLE && c.mediaItemCount > 0) c.prepare()
                 c.play()
             }
+            true
         }
     }
 }
 
 class SkipBackAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        WidgetCommands.run(context, startsPlayback = false) { it.seekBack() }
+        WidgetCommands.skip(context, forward = false)
     }
 }
 
 class SkipForwardAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        WidgetCommands.run(context, startsPlayback = false) { it.seekForward() }
+        WidgetCommands.skip(context, forward = true)
     }
 }
 
 class PlayEpisodeAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[EPISODE_ID] ?: return
-        WidgetCommands.run(context, startsPlayback = true) { c ->
+        WidgetCommands.run(context) { c ->
             if (MediaIds.episodeId(c.currentMediaItem?.mediaId) == id) {
                 if (c.playWhenReady) c.pause() else c.play()
             } else {
-                c.setMediaItem(androidx.media3.common.MediaItem.Builder().setMediaId(MediaIds.episode(id)).build())
+                c.setMediaItem(MediaItem.Builder().setMediaId(MediaIds.episode(id)).build())
                 c.prepare()
                 c.play()
             }
+            true
         }
     }
 

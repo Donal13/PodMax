@@ -39,5 +39,6 @@
     <string name="widget_nothing_playing">Nothing playing</string>
     <string name="widget_nothing_playing_hint">Open PodMax to pick an episode</string>
     <string name="widget_up_next">Up next · %s</string>
+    <string name="widget_time_left">%s left</string>
     <string name="queue_empty_widget">Your Up Next queue is empty</string>
 </resources>
