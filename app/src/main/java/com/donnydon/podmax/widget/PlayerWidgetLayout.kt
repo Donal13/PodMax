@@ -54,7 +54,7 @@ internal class PlayerWidgetPlan(
     val gap: Float
 
     /** Between the controls and the edges of their panel, in a [PlayerWidgetLayout.ROW]. */
-    val panelSide = if (width >= WIDE_ROW) 10f else 6f
+    val panelSide = if (width >= WIDE_ROW) 8f else 6f
 
     /** False if there's only room for the controls, with a bit of the cover next to them. */
     val showText: Boolean
@@ -92,8 +92,11 @@ internal class PlayerWidgetPlan(
                 val wide = width >= WIDE_ROW
                 val free = height - LINE - 3
                 play = minOf(if (wide) 50f else 44f, free)
-                button = minOf(if (wide) 44f else 40f, free, (width - 2 * panelSide - play) / 2)
-                gap = if (wide) 4f else 0f
+                // As wide as in AudiMax, which has a second row of buttons below these if there's room,
+                // so the panels line up when the widgets are above each other.
+                val most = if (!wide) 40f else if (free >= 64) minOf(free / 2, 44f) else 44f
+                button = minOf(most, free, (width - 2 * panelSide - play) / 2)
+                gap = if (wide) 5f else 0f
                 pictureWidth = width - blockWidth - 2 * panelSide
                 pictureHeight = height
                 showText = pictureWidth >= 90

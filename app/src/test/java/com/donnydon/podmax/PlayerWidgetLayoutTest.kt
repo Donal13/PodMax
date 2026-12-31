@@ -32,6 +32,13 @@ class PlayerWidgetLayoutTest {
     }
 
     @Test
+    fun theControlsAreAsWideAsInAudiMax() {
+        // Measured on a Pixel 9a, with both widgets four cells wide and one row high.
+        val plan = plan(373.7f, 95.6f)
+        assertEquals(157.7f, 373.7f - plan.pictureWidth, 0.3f)
+    }
+
+    @Test
     fun lowRowsPreferTheTitle() {
         val long = plan(277f, 60f)
         assertTrue(long.showText && !long.showDetails)
